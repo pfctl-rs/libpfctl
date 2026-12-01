@@ -34,6 +34,13 @@ state_test!(live_state_iteration_and_filtering, |pf| {
         filter.proto = libc::IPPROTO_TCP as u16;
         let filtered = pf.filtered_states(&mut filter).unwrap();
         assert!(!filtered.is_empty());
+        filter.af = libc::AF_INET6 as u8;
+        assert!(pf.filtered_states(&mut filter).unwrap().is_empty());
+        filter.af = libc::AF_INET as u8;
+        filter.ifname[..8].copy_from_slice(&[
+            b'm' as i8, b'i' as i8, b's' as i8, b's' as i8, b'i' as i8, b'n' as i8, b'g' as i8, 0,
+        ]);
+        assert!(pf.filtered_states(&mut filter).unwrap().is_empty());
         let mut calls = 0;
         pf.for_each_state(|state| {
             assert_ne!(state.id, 0);
@@ -42,6 +49,23 @@ state_test!(live_state_iteration_and_filtering, |pf| {
         })
         .unwrap();
         assert!(calls >= 2);
+        let info = pf
+            .rules_info(empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap();
+        let call = pf
+            .rule(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap();
+        assert!(call.evaluations() > 0);
+        assert!(call.packets().iter().sum::<u64>() > 0);
+        assert!(call.bytes().iter().sum::<u64>() > 0);
+        pf.clear_rule_counters(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap();
+        let cleared = pf
+            .rule(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap();
+        assert_eq!(cleared.evaluations(), 0);
+        assert_eq!(cleared.packets(), [0, 0]);
+        assert_eq!(cleared.bytes(), [0, 0]);
     });
 });
 
@@ -50,6 +74,20 @@ state_test!(kill_live_states, |pf| {
         assert!(!pf.states().unwrap().is_empty());
         assert!(pf.kill_states(&new_state_kill()).unwrap() >= 1);
         assert!(pf.states().unwrap().is_empty());
+    });
+});
+
+state_test!(selective_state_kill_preserves_other_states, |pf| {
+    with_connection_pair(|port| {
+        assert_eq!(pf.states().unwrap().iter().count(), 4);
+        let mut filter = new_state_kill();
+        filter.af = libc::AF_INET as u8;
+        filter.dst.port[0] = port.to_be();
+        filter.dst.port[1] = port.to_be();
+        filter.dst.port_op = sys::PF_OP_EQ as u8;
+        assert!(pf.kill_states(&filter).unwrap() >= 1);
+        assert!(!pf.states().unwrap().is_empty());
+        assert!(pf.states().unwrap().iter().count() < 4);
     });
 });
 
@@ -101,6 +139,26 @@ fn with_connection(check: impl FnOnce()) {
     check();
     drop(client);
     server.join().unwrap();
+}
+
+fn with_connection_pair(check: impl FnOnce(u16)) {
+    let listener1 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address1 = listener1.local_addr().unwrap();
+    let address2 = listener2.local_addr().unwrap();
+    let server1 = thread::spawn(move || {
+        let (stream, _) = listener1.accept().unwrap();
+        stream
+    });
+    let server2 = thread::spawn(move || {
+        let (stream, _) = listener2.accept().unwrap();
+        stream
+    });
+    let client1 = TcpStream::connect(address1).unwrap();
+    let client2 = TcpStream::connect(address2).unwrap();
+    check(address1.port());
+    drop((client1, client2));
+    drop((server1.join().unwrap(), server2.join().unwrap()));
 }
 
 fn root() -> bool {

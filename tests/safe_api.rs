@@ -1,7 +1,7 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Pfctl, Syncookies, SyncookiesMode, empty_anchor, new_state_filter, new_state_kill, new_table,
-    new_table_address,
+    Pfctl, Syncookies, SyncookiesMode, empty_anchor, new_natlook_key, new_state_filter,
+    new_state_kill, new_table, new_table_address,
 };
 use std::os::fd::AsRawFd;
 use std::process::Command;
@@ -240,6 +240,61 @@ device_test!(add_get_and_clear_table_addresses, |pf| {
     assert!(pf.all_table_addresses(&mut table, 0).unwrap().is_empty());
 });
 
+device_test!(table_persist_and_counter_flags, |pf| {
+    let flags = sys::PFR_TFLAG_PERSIST | sys::PFR_TFLAG_COUNTERS;
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), flags).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let stats = pf.table_stats(&table).unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].pfrts_t.pfrt_flags & flags, flags);
+});
+
+device_test!(ipv6_and_duplicate_table_addresses, |pf| {
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut address = new_table_address();
+    address.pfra_af = libc::AF_INET6 as u8;
+    address.pfra_net = 128;
+    address.pfra_u._pfra_ip6addr.__u6_addr.__u6_addr8 = "2001:db8::1"
+        .parse::<std::net::Ipv6Addr>()
+        .unwrap()
+        .octets();
+    let mut addresses = vec![address];
+    assert_eq!(
+        pf.table_add_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        pf.table_add_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        0
+    );
+    assert_eq!(pf.all_table_addresses(&mut table, 0).unwrap().len(), 1);
+    assert_eq!(
+        pf.table_delete_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        1
+    );
+});
+
+device_test!(ipv4_network_table, |pf| {
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut address = ipv4_address();
+    address.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes([192, 0, 2, 0]);
+    address.pfra_net = 24;
+    let mut addresses = vec![address];
+    assert_eq!(
+        pf.table_add_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        1
+    );
+    let loaded = pf.all_table_addresses(&mut table, 0).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].pfra_net, 24);
+});
+
 device_test!(table_address_capacity_error, |pf| {
     let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
@@ -332,6 +387,23 @@ device_test!(invalid_timeout_limit_and_rule_queries, |pf| {
             .is_err()
     );
     assert!(pf.ruleset(c"missing", 0).is_err());
+});
+
+device_test!(natlook_rejects_unknown_flow, |pf| {
+    let mut key = new_natlook_key();
+    key.af = libc::AF_INET as u8;
+    key.proto = libc::IPPROTO_TCP as u8;
+    key.direction = sys::PF_OUT as u8;
+    key.sport = 12345u16.to_be();
+    key.dport = 80u16.to_be();
+    assert!(pf.natlook(&key).is_err());
+});
+
+device_test!(invalid_syncookie_watermarks, |pf| {
+    let mut settings = pf.syncookies().unwrap();
+    settings.highwater = 80;
+    settings.lowwater = 90;
+    assert!(pf.set_syncookies(&settings).is_err());
 });
 
 device_test!(resource_lifecycle_stress, |_pf| {

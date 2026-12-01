@@ -1,8 +1,10 @@
 use libpfctl_sys as sys;
+mod builders;
 mod callbacks;
 mod collections;
 mod operations;
 mod transactions;
+mod types;
 
 use std::error::Error as StdError;
 use std::ffi::{CStr, CString, NulError};
@@ -14,6 +16,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
 use std::ptr::NonNull;
 
+pub use builders::{BuiltRule, EthRuleBuilder, RuleBuilder, pool_address, pool_address_ipv6};
 pub use collections::{Anchor, Anchors, EthRules, PoolAddresses, Rules};
 pub use libpfctl_sys as ffi;
 pub use operations::{
@@ -21,7 +24,8 @@ pub use operations::{
     new_table, new_table_address,
 };
 pub use sys::{pfctl_state, pfctl_status};
-pub use transactions::RuleTransaction;
+pub use transactions::{MultiRuleTransaction, RuleTransaction};
+pub use types::{Direction, PoolType, RuleAction, RulesetKind, TableFlags};
 
 pub type State = sys::pfctl_state;
 pub type StateFilter = sys::pfctl_state_filter;
@@ -48,6 +52,28 @@ pub struct RuleCall {
     pub anchor_call: CString,
 }
 
+impl RuleCall {
+    pub fn action(&self) -> Result<RuleAction> {
+        RuleAction::try_from(self.rule.action)
+    }
+
+    pub fn direction(&self) -> Result<Direction> {
+        Direction::try_from(self.rule.direction)
+    }
+
+    pub fn evaluations(&self) -> u64 {
+        self.rule.evaluations
+    }
+
+    pub fn packets(&self) -> [u64; 2] {
+        self.rule.packets
+    }
+
+    pub fn bytes(&self) -> [u64; 2] {
+        self.rule.bytes
+    }
+}
+
 impl fmt::Debug for RuleCall {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -67,6 +93,28 @@ impl fmt::Debug for RuleCall {
 pub struct EthRuleCall {
     pub rule: EthRule,
     pub anchor_call: CString,
+}
+
+impl EthRuleCall {
+    pub fn action(&self) -> Result<RuleAction> {
+        RuleAction::try_from(self.rule.action)
+    }
+
+    pub fn direction(&self) -> Result<Direction> {
+        Direction::try_from(self.rule.direction)
+    }
+
+    pub fn evaluations(&self) -> u64 {
+        self.rule.evaluations
+    }
+
+    pub fn packets(&self) -> [u64; 2] {
+        self.rule.packets
+    }
+
+    pub fn bytes(&self) -> [u64; 2] {
+        self.rule.bytes
+    }
 }
 
 impl fmt::Debug for EthRuleCall {

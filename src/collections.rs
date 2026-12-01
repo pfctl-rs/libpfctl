@@ -132,11 +132,14 @@ impl Iterator for Anchors<'_> {
         }
         let number = self.next;
         self.next += 1;
-        Some(
-            self.pf
-                .ruleset(&self.path, number)
-                .map(|raw| Anchor { raw }),
-        )
+        Some(self.pf.ruleset(&self.path, number).map(|mut raw| {
+            if raw.path[0] == 0 && !self.path.as_bytes().is_empty() {
+                for (target, source) in raw.path.iter_mut().zip(self.path.as_bytes_with_nul()) {
+                    *target = *source as _;
+                }
+            }
+            Anchor { raw }
+        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

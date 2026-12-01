@@ -1,0 +1,228 @@
+use crate::{
+    Direction, EthRule, PoolAddress, PoolType, Result, Rule, RuleAction, new_eth_rule,
+    new_pool_address, new_rule,
+};
+use libpfctl_sys as sys;
+use std::ffi::CStr;
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+#[derive(Clone)]
+pub struct RuleBuilder {
+    rule: Rule,
+    pool: Option<PoolAddress>,
+}
+
+pub struct BuiltRule {
+    pub(crate) rule: Rule,
+    pub(crate) pool: Option<PoolAddress>,
+}
+
+impl BuiltRule {
+    pub fn rule(&self) -> &Rule {
+        &self.rule
+    }
+
+    pub fn pool_address(&self) -> Option<&PoolAddress> {
+        self.pool.as_ref()
+    }
+}
+
+impl RuleBuilder {
+    pub fn new(action: RuleAction) -> Self {
+        let mut rule = new_rule();
+        rule.action = action as u8;
+        rule.rtableid = -1;
+        Self { rule, pool: None }
+    }
+
+    pub fn direction(mut self, direction: Direction) -> Self {
+        self.rule.direction = direction as u8;
+        self
+    }
+
+    pub fn interface(mut self, interface: &CStr) -> Result<Self> {
+        write_array(&mut self.rule.ifname, interface, "interface")?;
+        Ok(self)
+    }
+
+    pub fn ipv4(mut self) -> Self {
+        self.rule.af = libc::AF_INET as u8;
+        self
+    }
+
+    pub fn source_ipv4(mut self, address: Ipv4Addr) -> Self {
+        set_rule_ipv4(&mut self.rule.src, address);
+        self.rule.af = libc::AF_INET as u8;
+        self
+    }
+
+    pub fn destination_ipv4(mut self, address: Ipv4Addr) -> Self {
+        set_rule_ipv4(&mut self.rule.dst, address);
+        self.rule.af = libc::AF_INET as u8;
+        self
+    }
+
+    pub fn source_port(mut self, port: u16) -> Self {
+        self.rule.src.port = [port.to_be(), port.to_be()];
+        self.rule.src.port_op = sys::PF_OP_EQ as u8;
+        self
+    }
+
+    pub fn destination_port(mut self, port: u16) -> Self {
+        self.rule.dst.port = [port.to_be(), port.to_be()];
+        self.rule.dst.port_op = sys::PF_OP_EQ as u8;
+        self
+    }
+
+    pub fn label(mut self, label: &CStr) -> Result<Self> {
+        write_array(&mut self.rule.label[0], label, "label")?;
+        Ok(self)
+    }
+
+    pub fn protocol(mut self, protocol: u8) -> Self {
+        self.rule.proto = protocol;
+        self
+    }
+
+    pub fn keep_state(mut self) -> Self {
+        self.rule.keep_state = sys::PF_STATE_NORMAL as u8;
+        self
+    }
+
+    pub fn source_tracking(mut self, maximum_states: u32) -> Self {
+        self.rule.max_src_states = maximum_states;
+        self.rule.rule_flag = sys::PFRULE_RULESRCTRACK;
+        self
+    }
+
+    pub fn identifier(mut self, identifier: u32) -> Self {
+        self.rule.ridentifier = identifier;
+        self
+    }
+
+    pub fn translation(mut self, address: Ipv4Addr, pool_type: PoolType) -> Self {
+        self.rule.af = libc::AF_INET as u8;
+        self.rule.nat.opts = pool_type as u8;
+        self.rule.nat.tblidx = -1;
+        self.rule.__bindgen_anon_1.rpool.opts = pool_type as u8;
+        self.rule.__bindgen_anon_1.rpool.tblidx = -1;
+        self.pool = Some(pool_address(address));
+        self
+    }
+
+    pub fn translation_ipv6(mut self, address: Ipv6Addr, pool_type: PoolType) -> Self {
+        self.rule.af = libc::AF_INET6 as u8;
+        self.rule.nat.opts = pool_type as u8;
+        self.rule.nat.tblidx = -1;
+        self.rule.__bindgen_anon_1.rpool.opts = pool_type as u8;
+        self.rule.__bindgen_anon_1.rpool.tblidx = -1;
+        self.pool = Some(pool_address_ipv6(address));
+        self
+    }
+
+    pub fn build(self) -> Result<BuiltRule> {
+        match RuleAction::try_from(self.rule.action)? {
+            RuleAction::Nat | RuleAction::Rdr | RuleAction::Binat if self.rule.nat.opts == 0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "translation rule requires an address pool",
+                )
+                .into());
+            }
+            _ => {}
+        }
+        Ok(BuiltRule {
+            rule: self.rule,
+            pool: self.pool,
+        })
+    }
+
+    pub fn as_raw(&self) -> &Rule {
+        &self.rule
+    }
+}
+
+#[derive(Clone)]
+pub struct EthRuleBuilder {
+    rule: EthRule,
+}
+
+impl EthRuleBuilder {
+    pub fn new(action: RuleAction) -> Result<Self> {
+        if !matches!(action, RuleAction::Pass | RuleAction::Block) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Ethernet rules must pass or block",
+            )
+            .into());
+        }
+        let mut rule = new_eth_rule();
+        rule.action = action as u8;
+        Ok(Self { rule })
+    }
+
+    pub fn direction(mut self, direction: Direction) -> Self {
+        self.rule.direction = direction as u8;
+        self
+    }
+
+    pub fn interface(mut self, interface: &CStr) -> Result<Self> {
+        write_array(&mut self.rule.ifname, interface, "interface")?;
+        Ok(self)
+    }
+
+    pub fn protocol(mut self, protocol: u16) -> Self {
+        self.rule.proto = protocol;
+        self
+    }
+
+    pub fn build(self) -> EthRule {
+        self.rule
+    }
+}
+
+pub fn pool_address(address: Ipv4Addr) -> PoolAddress {
+    let mut result = new_pool_address();
+    result.af = libc::AF_INET as u8;
+    result.addr.addr.v.a.addr.__bindgen_anon_1.v4.s_addr = u32::from_ne_bytes(address.octets());
+    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    result
+}
+
+pub fn pool_address_ipv6(address: Ipv6Addr) -> PoolAddress {
+    let mut result = new_pool_address();
+    result.af = libc::AF_INET6 as u8;
+    result
+        .addr
+        .addr
+        .v
+        .a
+        .addr
+        .__bindgen_anon_1
+        .v6
+        .__u6_addr
+        .__u6_addr8 = address.octets();
+    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    result
+}
+
+fn set_rule_ipv4(target: &mut sys::pf_rule_addr, address: Ipv4Addr) {
+    target.addr.v.a.addr.__bindgen_anon_1.v4.s_addr = u32::from_ne_bytes(address.octets());
+    target.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+}
+
+fn write_array<const N: usize>(target: &mut [i8; N], value: &CStr, field: &str) -> Result<()> {
+    let bytes = value.to_bytes_with_nul();
+    if bytes.len() > N {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{field} exceeds {} bytes", N - 1),
+        )
+        .into());
+    }
+    for (target, source) in target.iter_mut().zip(bytes) {
+        *target = *source as i8;
+    }
+    Ok(())
+}
