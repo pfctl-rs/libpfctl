@@ -11,11 +11,13 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 pub struct RuleBuilder {
     rule: Rule,
     pool: Option<PoolAddress>,
+    route_pool: Option<PoolAddress>,
 }
 
 pub struct BuiltRule {
     pub(crate) rule: Rule,
     pub(crate) pool: Option<PoolAddress>,
+    pub(crate) route_pool: Option<PoolAddress>,
 }
 
 impl BuiltRule {
@@ -26,6 +28,10 @@ impl BuiltRule {
     pub fn pool_address(&self) -> Option<&PoolAddress> {
         self.pool.as_ref()
     }
+
+    pub fn route_pool_address(&self) -> Option<&PoolAddress> {
+        self.route_pool.as_ref()
+    }
 }
 
 impl RuleBuilder {
@@ -33,7 +39,11 @@ impl RuleBuilder {
         let mut rule = new_rule();
         rule.action = action as u8;
         rule.rtableid = -1;
-        Self { rule, pool: None }
+        Self {
+            rule,
+            pool: None,
+            route_pool: None,
+        }
     }
 
     pub fn direction(mut self, direction: Direction) -> Self {
@@ -61,6 +71,20 @@ impl RuleBuilder {
         set_rule_ipv4(&mut self.rule.dst, address);
         self.rule.af = libc::AF_INET as u8;
         self
+    }
+
+    pub fn source_table(mut self, table: &CStr) -> Result<Self> {
+        self.rule.src.addr.type_ = sys::PF_ADDR_TABLE as u8;
+        write_array(unsafe { &mut self.rule.src.addr.v.tblname }, table, "table")?;
+        self.rule.af = libc::AF_INET as u8;
+        Ok(self)
+    }
+
+    pub fn destination_table(mut self, table: &CStr) -> Result<Self> {
+        self.rule.dst.addr.type_ = sys::PF_ADDR_TABLE as u8;
+        write_array(unsafe { &mut self.rule.dst.addr.v.tblname }, table, "table")?;
+        self.rule.af = libc::AF_INET as u8;
+        Ok(self)
     }
 
     pub fn source_port(mut self, port: u16) -> Self {
@@ -92,6 +116,8 @@ impl RuleBuilder {
 
     pub fn source_tracking(mut self, maximum_states: u32) -> Self {
         self.rule.max_src_states = maximum_states;
+        self.rule.max_src_nodes = maximum_states;
+        self.rule.max_src_conn = maximum_states;
         self.rule.rule_flag = sys::PFRULE_RULESRCTRACK;
         self
     }
@@ -121,6 +147,87 @@ impl RuleBuilder {
         self
     }
 
+    pub fn nat64(mut self, address: Ipv6Addr, pool_type: PoolType) -> Self {
+        self = self.translation_ipv6(address, pool_type);
+        self.rule.af = libc::AF_INET as u8;
+        self.rule.naf = libc::AF_INET6 as u8;
+        self
+    }
+
+    pub fn nat46(mut self, address: Ipv4Addr, pool_type: PoolType) -> Self {
+        self = self.translation(address, pool_type);
+        self.rule.af = libc::AF_INET6 as u8;
+        self.rule.naf = libc::AF_INET as u8;
+        self
+    }
+
+    pub fn route_to(mut self, address: Ipv4Addr) -> Self {
+        self = self.routing(address);
+        self.rule.rt = sys::PF_ROUTETO as u8;
+        self.rule.direction = Direction::Out as u8;
+        self
+    }
+
+    pub fn reply_to(mut self, address: Ipv4Addr) -> Self {
+        self = self.routing(address);
+        self.rule.rt = sys::PF_REPLYTO as u8;
+        self.rule.direction = Direction::In as u8;
+        self
+    }
+
+    pub fn dup_to(mut self, address: Ipv4Addr) -> Self {
+        self = self.routing(address);
+        self.rule.rt = sys::PF_DUPTO as u8;
+        self.rule.direction = Direction::Out as u8;
+        self
+    }
+
+    fn routing(mut self, address: Ipv4Addr) -> Self {
+        self.rule.route.opts = PoolType::RoundRobin as u8;
+        self.rule.route.tblidx = -1;
+        self.route_pool = Some(pool_address(address));
+        self
+    }
+
+    pub fn scrub(mut self, flags: u16) -> Self {
+        self.rule.scrub_flags = flags;
+        self
+    }
+
+    pub fn modulate(mut self) -> Self {
+        self.rule.keep_state = sys::PF_STATE_MODULATE as u8;
+        self
+    }
+
+    pub fn syncookies(mut self) -> Self {
+        self.rule.keep_state = sys::PF_STATE_SYNPROXY as u8;
+        self
+    }
+
+    pub fn os_fingerprint(mut self, fingerprint: u32) -> Self {
+        self.rule.os_fingerprint = fingerprint;
+        self
+    }
+
+    pub fn tag(mut self, tag: &CStr) -> Result<Self> {
+        write_array(&mut self.rule.tagname, tag, "tag")?;
+        Ok(self)
+    }
+
+    pub fn max_states(mut self, maximum: u32) -> Self {
+        self.rule.max_states = maximum;
+        self
+    }
+
+    pub fn timeout(mut self, timeout: u32, seconds: u32) -> Result<Self> {
+        let index = timeout as usize;
+        if index >= self.rule.timeout.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid timeout").into());
+        }
+        self.rule.timeout[index] = seconds;
+        Ok(self)
+    }
+
     pub fn build(self) -> Result<BuiltRule> {
         match RuleAction::try_from(self.rule.action)? {
             RuleAction::Nat | RuleAction::Rdr | RuleAction::Binat if self.rule.nat.opts == 0 => {
@@ -135,6 +242,7 @@ impl RuleBuilder {
         Ok(BuiltRule {
             rule: self.rule,
             pool: self.pool,
+            route_pool: self.route_pool,
         })
     }
 

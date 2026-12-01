@@ -194,6 +194,23 @@ device_test!(safe_rdr_builder_with_pool, |pf| {
     transaction.commit().unwrap();
 });
 
+device_test!(safe_route_to_builder_with_pool, |pf| {
+    let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    transaction
+        .add_built_rule(
+            RuleBuilder::new(RuleAction::Pass).route_to("192.0.2.1".parse().unwrap()),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+    assert_eq!(
+        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap()
+            .len(),
+        1
+    );
+});
+
 device_test!(nested_anchor_queries, |pf| {
     let mut transaction = pf
         .begin_rules(sys::PF_RULESET_FILTER, c"parent/child")

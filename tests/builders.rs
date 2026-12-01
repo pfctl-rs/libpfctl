@@ -101,6 +101,75 @@ fn advanced_rule_fields_and_ipv6_pool() {
 }
 
 #[test]
+fn nat64_and_nat46_family_selection() {
+    let nat64 = RuleBuilder::new(RuleAction::Nat)
+        .nat64("2001:db8::1".parse().unwrap(), PoolType::RoundRobin)
+        .build()
+        .unwrap();
+    assert_eq!(nat64.rule().af, libc::AF_INET as u8);
+    assert_eq!(nat64.rule().naf, libc::AF_INET6 as u8);
+    let nat46 = RuleBuilder::new(RuleAction::Nat)
+        .nat46(Ipv4Addr::new(192, 0, 2, 1), PoolType::RoundRobin)
+        .build()
+        .unwrap();
+    assert_eq!(nat46.rule().af, libc::AF_INET6 as u8);
+    assert_eq!(nat46.rule().naf, libc::AF_INET as u8);
+}
+
+#[test]
+fn routing_and_advanced_rule_options() {
+    for (built, route) in [
+        (
+            RuleBuilder::new(RuleAction::Pass).route_to(Ipv4Addr::new(192, 0, 2, 1)),
+            libpfctl::ffi::PF_ROUTETO,
+        ),
+        (
+            RuleBuilder::new(RuleAction::Pass).reply_to(Ipv4Addr::new(192, 0, 2, 1)),
+            libpfctl::ffi::PF_REPLYTO,
+        ),
+        (
+            RuleBuilder::new(RuleAction::Pass).dup_to(Ipv4Addr::new(192, 0, 2, 1)),
+            libpfctl::ffi::PF_DUPTO,
+        ),
+    ] {
+        let built = built.build().unwrap();
+        assert_eq!(built.rule().rt, route as u8);
+        assert!(built.route_pool_address().is_some());
+    }
+
+    let built = RuleBuilder::new(RuleAction::Pass)
+        .scrub(libpfctl::ffi::PFRULE_RANDOMID as u16)
+        .modulate()
+        .os_fingerprint(42)
+        .tag(c"tagged")
+        .unwrap()
+        .max_states(500)
+        .timeout(libpfctl::ffi::PFTM_TCP_ESTABLISHED, 3600)
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(built.rule().max_states, 500);
+    assert_eq!(built.rule().os_fingerprint, 42);
+    assert_eq!(
+        built.rule().keep_state,
+        libpfctl::ffi::PF_STATE_MODULATE as u8
+    );
+    assert!(
+        RuleBuilder::new(RuleAction::Pass)
+            .timeout(u32::MAX, 1)
+            .is_err()
+    );
+    let syncookies = RuleBuilder::new(RuleAction::Pass)
+        .syncookies()
+        .build()
+        .unwrap();
+    assert_eq!(
+        syncookies.rule().keep_state,
+        libpfctl::ffi::PF_STATE_SYNPROXY as u8
+    );
+}
+
+#[test]
 fn ethernet_builder_and_table_flags() {
     let rule = EthRuleBuilder::new(RuleAction::Pass)
         .unwrap()

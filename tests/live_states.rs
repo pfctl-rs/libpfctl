@@ -91,6 +91,19 @@ state_test!(selective_state_kill_preserves_other_states, |pf| {
     });
 });
 
+state_test!(udp_state_filtering, |pf| {
+    let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    client
+        .send_to(b"udp", server.local_addr().unwrap())
+        .unwrap();
+    let mut buffer = [0; 3];
+    server.recv_from(&mut buffer).unwrap();
+    let mut filter = new_state_filter();
+    filter.proto = libc::IPPROTO_UDP as u16;
+    assert!(!pf.filtered_states(&mut filter).unwrap().is_empty());
+});
+
 state_test!(state_callback_panic_is_propagated, |pf| {
     with_connection(|| {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

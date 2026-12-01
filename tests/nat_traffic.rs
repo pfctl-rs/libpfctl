@@ -1,6 +1,7 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Direction, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind, empty_anchor, new_natlook_key,
+    Direction, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind, empty_anchor,
+    new_natlook_key, new_table, new_table_address,
 };
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -37,9 +38,14 @@ fn run_router_test() {
     assert!(jail(&child_name, "command=/usr/bin/true").success());
     assert!(interface(&[&format!("{epair}a"), "vnet", &child_name]).success());
     assert!(interface(&[&format!("{epair}b"), "inet", "192.0.2.1/24", "up"]).success());
+    let port = TcpListener::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let executable = std::env::current_exe().unwrap();
     let mut server = Command::new("jexec")
-        .args([&child_name, "env", "LIBPFCTL_NAT_SERVER=1"])
+        .args([&child_name, "env", &format!("LIBPFCTL_NAT_SERVER={port}")])
         .arg(executable)
         .arg("nat_traffic_lookup_and_ethernet_counters")
         .args(["--exact", "--nocapture"])
@@ -68,13 +74,27 @@ fn run_router_test() {
         )
         .unwrap();
     ethernet.commit().unwrap();
+    drop(pf);
+    let pf = Pfctl::open().unwrap();
+    let mut table = new_table(c"clients", empty_anchor(), 0).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut table_address = new_table_address();
+    table_address.pfra_af = libc::AF_INET as u8;
+    table_address.pfra_net = 24;
+    table_address.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes([192, 0, 2, 0]);
+    let mut addresses = vec![table_address];
+    pf.table_add_addresses(&mut table, &mut addresses, 0)
+        .unwrap();
     let mut filter = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
     filter
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass)
                 .interface(&std::ffi::CString::new(format!("{epair}b")).unwrap())
                 .unwrap()
-                .keep_state(),
+                .source_table(c"clients")
+                .unwrap()
+                .keep_state()
+                .source_tracking(100),
             empty_anchor(),
         )
         .unwrap();
@@ -92,7 +112,7 @@ fn run_router_test() {
     nat.commit().unwrap();
     pf.enable().unwrap();
 
-    let mut client = connect_with_retry("192.0.2.2:8080".parse().unwrap());
+    let mut client = connect_with_retry(format!("192.0.2.2:{port}").parse().unwrap());
     client.write_all(b"x").unwrap();
     let mut byte = [0];
     client.read_exact(&mut byte).unwrap();
@@ -102,7 +122,7 @@ fn run_router_test() {
     key.direction = sys::PF_IN as u8;
     key.proto = libc::IPPROTO_TCP as u8;
     key.sport = local.port().to_be();
-    key.dport = 8080u16.to_be();
+    key.dport = port.to_be();
     set_address(&mut key.saddr, Ipv4Addr::new(198, 51, 100, 1));
     set_address(&mut key.daddr, Ipv4Addr::new(192, 0, 2, 2));
     let translated = pf.natlook(&key).unwrap();
@@ -130,7 +150,11 @@ fn server() {
             .unwrap()
             .success()
     );
-    let listener = TcpListener::bind("192.0.2.2:8080").unwrap();
+    let port: u16 = std::env::var("LIBPFCTL_NAT_SERVER")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let listener = TcpListener::bind(("192.0.2.2", port)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let (mut stream, _) = (0..100)
         .find_map(|_| match listener.accept() {
@@ -146,6 +170,120 @@ fn server() {
     let mut byte = [0];
     stream.read_exact(&mut byte).unwrap();
     stream.write_all(&byte).unwrap();
+}
+
+#[test]
+fn rdr_traffic_and_lookup() {
+    if std::env::var_os("LIBPFCTL_RDR_CLIENT").is_some() {
+        assert!(interface(&["lo0", "up"]).success());
+        assert!(interface(&["epair0a", "inet", "192.0.2.2/24", "up"]).success());
+        assert!(
+            Command::new("route")
+                .args(["add", "default", "192.0.2.1"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let port: u16 = std::env::var("LIBPFCTL_RDR_CLIENT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut client = connect_with_retry(format!("198.51.100.2:{port}").parse().unwrap());
+        client.write_all(b"r").unwrap();
+        let mut byte = [0];
+        client.read_exact(&mut byte).unwrap();
+        return;
+    }
+    if std::env::var_os("LIBPFCTL_RDR_JAIL").is_none() {
+        if root() {
+            run_rdr_in_jail();
+        } else {
+            eprintln!("skipped: RDR traffic test requires root");
+        }
+        return;
+    }
+
+    let output = Command::new("ifconfig")
+        .args(["epair", "create"])
+        .output()
+        .unwrap();
+    let epair = String::from_utf8(output.stdout).unwrap();
+    let epair = epair.trim().trim_end_matches(['a', 'b']).to_owned();
+    let child_name = format!("rdr_client_{}", std::process::id());
+    assert!(jail(&child_name, "command=/usr/bin/true").success());
+    assert!(interface(&[&format!("{epair}a"), "vnet", &child_name]).success());
+    assert!(interface(&[&format!("{epair}b"), "inet", "192.0.2.1/24", "up"]).success());
+    let listener = TcpListener::bind("192.0.2.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let mut client = Command::new("jexec")
+        .args([&child_name, "env", &format!("LIBPFCTL_RDR_CLIENT={port}")])
+        .arg(executable)
+        .arg("rdr_traffic_and_lookup")
+        .args(["--exact", "--nocapture"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let pf = Pfctl::open().unwrap();
+    let interface_name = std::ffi::CString::new(format!("{epair}b")).unwrap();
+    let mut rdr = pf.begin(RulesetKind::Rdr, empty_anchor()).unwrap();
+    rdr.add_built_rule(
+        RuleBuilder::new(RuleAction::Rdr)
+            .direction(Direction::In)
+            .interface(&interface_name)
+            .unwrap()
+            .destination_ipv4(Ipv4Addr::new(198, 51, 100, 2))
+            .destination_port(port)
+            .translation(Ipv4Addr::new(192, 0, 2, 1), PoolType::RoundRobin),
+        empty_anchor(),
+    )
+    .unwrap();
+    rdr.commit().unwrap();
+    let mut filter = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    filter
+        .add_built_rule(
+            RuleBuilder::new(RuleAction::Pass)
+                .interface(&interface_name)
+                .unwrap()
+                .keep_state(),
+            empty_anchor(),
+        )
+        .unwrap();
+    filter.commit().unwrap();
+    pf.enable().unwrap();
+
+    let (mut stream, peer) = (0..100)
+        .find_map(|_| match listener.accept() {
+            Ok(connection) => Some(Ok(connection)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+                None
+            }
+            Err(error) => Some(Err(error)),
+        })
+        .unwrap()
+        .unwrap();
+    let mut byte = [0];
+    stream.read_exact(&mut byte).unwrap();
+    stream.write_all(&byte).unwrap();
+
+    let mut key = new_natlook_key();
+    key.af = libc::AF_INET as u8;
+    key.direction = sys::PF_OUT as u8;
+    key.proto = libc::IPPROTO_TCP as u8;
+    key.sport = peer.port().to_be();
+    key.dport = port.to_be();
+    set_address(&mut key.saddr, Ipv4Addr::new(192, 0, 2, 2));
+    set_address(&mut key.daddr, Ipv4Addr::new(192, 0, 2, 1));
+    let translated = pf.natlook(&key).unwrap();
+    assert_eq!(address(&translated.daddr), Ipv4Addr::new(198, 51, 100, 2));
+
+    drop(stream);
+    let _ = Command::new("jail").args(["-r", &child_name]).output();
+    let _ = client.wait();
 }
 
 fn connect_with_retry(address: SocketAddr) -> TcpStream {
@@ -183,6 +321,34 @@ fn jail(name: &str, command: &str) -> std::process::ExitStatus {
     jail.arg(command.next().unwrap());
     jail.args(command);
     jail.status().unwrap()
+}
+
+fn run_rdr_in_jail() {
+    let name = format!("libpfctl_rdr_{}", std::process::id());
+    let executable = std::env::current_exe().unwrap();
+    let output = Command::new("jail")
+        .args([
+            "-c",
+            &format!("name={name}"),
+            "path=/",
+            "vnet=new",
+            "persist",
+            "children.max=8",
+            &format!("command={}", executable.display()),
+            "rdr_traffic_and_lookup",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("LIBPFCTL_RDR_JAIL", "1")
+        .output()
+        .unwrap();
+    let _ = Command::new("jail").args(["-r", &name]).output();
+    assert!(
+        output.status.success(),
+        "RDR test failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn root() -> bool {

@@ -295,6 +295,27 @@ device_test!(ipv4_network_table, |pf| {
     assert_eq!(loaded[0].pfra_net, 24);
 });
 
+device_test!(mixed_family_atomic_table_replacement, |pf| {
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut ipv6 = new_table_address();
+    ipv6.pfra_af = libc::AF_INET6 as u8;
+    ipv6.pfra_net = 128;
+    ipv6.pfra_u._pfra_ip6addr.__u6_addr.__u6_addr8 = "2001:db8::1"
+        .parse::<std::net::Ipv6Addr>()
+        .unwrap()
+        .octets();
+    let mut mixed = vec![ipv4_address(), ipv6];
+    let changes = pf.table_set_addresses(&mut table, &mut mixed, 0).unwrap();
+    assert_eq!(changes.added, 2);
+    let mut ipv4_only = vec![ipv4_address()];
+    let changes = pf
+        .table_set_addresses(&mut table, &mut ipv4_only, 0)
+        .unwrap();
+    assert_eq!(changes.deleted, 1);
+    assert_eq!(pf.all_table_addresses(&mut table, 0).unwrap().len(), 1);
+});
+
 device_test!(table_address_capacity_error, |pf| {
     let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();

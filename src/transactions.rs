@@ -201,7 +201,11 @@ impl RuleTransaction<'_> {
     }
 
     pub fn add_built_rule(&mut self, builder: RuleBuilder, anchor_call: &CStr) -> Result<()> {
-        let BuiltRule { rule, pool } = builder.build()?;
+        let BuiltRule {
+            rule,
+            pool,
+            route_pool,
+        } = builder.build()?;
         if let Some(mut address) = pool {
             self.add_pool_address(&mut address, rule.action as i32)?;
             if matches!(
@@ -210,6 +214,9 @@ impl RuleTransaction<'_> {
             ) {
                 self.add_pool_address(&mut address, sys::PF_RDR as i32)?;
             }
+        }
+        if let Some(mut address) = route_pool {
+            self.add_pool_address(&mut address, sys::PF_RT as i32)?;
         }
         self.add_rule(&rule, anchor_call)
     }
