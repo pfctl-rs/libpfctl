@@ -129,6 +129,8 @@ fn install_stateful_rule(pf: &Pfctl) {
     rule.af = libc::AF_INET as u8;
     rule.keep_state = sys::PF_STATE_NORMAL as u8;
     rule.max_src_states = 100;
+    rule.max_src_nodes = 100;
+    rule.max_src_conn = 100;
     rule.rule_flag = sys::PFRULE_RULESRCTRACK;
     rule.rtableid = -1;
     tx.add_rule(&rule, empty_anchor()).unwrap();
@@ -139,11 +141,14 @@ fn install_stateful_rule(pf: &Pfctl) {
 fn with_connection(check: impl FnOnce()) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut byte = [0];
         stream.read_exact(&mut byte).unwrap();
         stream.write_all(&byte).unwrap();
+        finished_rx.recv().unwrap();
+        drop(stream);
     });
     let mut client = TcpStream::connect(address).unwrap();
     client.write_all(b"x").unwrap();
@@ -151,6 +156,7 @@ fn with_connection(check: impl FnOnce()) {
     client.read_exact(&mut byte).unwrap();
     check();
     drop(client);
+    finished_tx.send(()).unwrap();
     server.join().unwrap();
 }
 

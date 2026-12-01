@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "BSD-2-Clause"
 description = "Safe Rust bindings to FreeBSD libpfctl"
+repository = "https://github.com/pfctl-rs/libpfctl"
 
 [dependencies]
 libpfctl-sys = "0.1.1"

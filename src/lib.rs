@@ -20,12 +20,15 @@ pub use builders::{BuiltRule, EthRuleBuilder, RuleBuilder, pool_address, pool_ad
 pub use collections::{Anchor, Anchors, EthRules, PoolAddresses, Rules};
 pub use libpfctl_sys as ffi;
 pub use operations::{
-    new_eth_rule, new_natlook_key, new_pool_address, new_rule, new_state_filter, new_state_kill,
-    new_table, new_table_address,
+    negate_table_address, new_eth_rule, new_natlook_key, new_pool_address, new_rule,
+    new_state_filter, new_state_kill, new_table, new_table_address, table_address_ipv4,
+    table_address_ipv4_network, table_address_ipv6, table_address_ipv6_network,
 };
 pub use sys::{pfctl_state, pfctl_status};
 pub use transactions::{MultiRuleTransaction, RuleTransaction};
-pub use types::{Direction, PoolType, RuleAction, RulesetKind, TableFlags};
+pub use types::{
+    Direction, Limit, PoolType, RuleAction, RulesetKind, ScrubFlags, StateMode, TableFlags, Timeout,
+};
 
 pub type State = sys::pfctl_state;
 pub type StateFilter = sys::pfctl_state_filter;
@@ -231,24 +234,26 @@ impl Pfctl {
         check(unsafe { sys::pfctl_set_debug(self.handle.as_ptr(), level) })
     }
 
-    pub fn timeout(&self, timeout: u32) -> Result<u32> {
+    pub fn timeout(&self, timeout: Timeout) -> Result<u32> {
         let mut seconds = 0;
-        check(unsafe { sys::pfctl_get_timeout(self.handle.as_ptr(), timeout, &mut seconds) })?;
+        check(unsafe {
+            sys::pfctl_get_timeout(self.handle.as_ptr(), timeout as u32, &mut seconds)
+        })?;
         Ok(seconds)
     }
 
-    pub fn set_timeout(&self, timeout: u32, seconds: u32) -> Result<()> {
-        check(unsafe { sys::pfctl_set_timeout(self.handle.as_ptr(), timeout, seconds) })
+    pub fn set_timeout(&self, timeout: Timeout, seconds: u32) -> Result<()> {
+        check(unsafe { sys::pfctl_set_timeout(self.handle.as_ptr(), timeout as u32, seconds) })
     }
 
-    pub fn limit(&self, index: i32) -> Result<u32> {
+    pub fn limit(&self, index: Limit) -> Result<u32> {
         let mut limit = 0;
-        check(unsafe { sys::pfctl_get_limit(self.handle.as_ptr(), index, &mut limit) })?;
+        check(unsafe { sys::pfctl_get_limit(self.handle.as_ptr(), index as i32, &mut limit) })?;
         Ok(limit)
     }
 
-    pub fn set_limit(&self, index: i32, limit: u32) -> Result<()> {
-        check(unsafe { sys::pfctl_set_limit(self.handle.as_ptr(), index, limit) })
+    pub fn set_limit(&self, index: Limit, limit: u32) -> Result<()> {
+        check(unsafe { sys::pfctl_set_limit(self.handle.as_ptr(), index as i32, limit) })
     }
 
     pub fn syncookies(&self) -> Result<Syncookies> {

@@ -1,8 +1,10 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Pfctl, Syncookies, SyncookiesMode, empty_anchor, new_natlook_key, new_state_filter,
-    new_state_kill, new_table, new_table_address,
+    Limit, Pfctl, Syncookies, SyncookiesMode, Timeout, empty_anchor, negate_table_address,
+    new_natlook_key, new_state_filter, new_state_kill, new_table, new_table_address,
+    table_address_ipv4, table_address_ipv4_network, table_address_ipv6, table_address_ipv6_network,
 };
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
 use std::process::Command;
 
@@ -62,19 +64,15 @@ device_test!(debug_setting, |pf| {
 });
 
 device_test!(timeout_round_trip, |pf| {
-    let original = pf.timeout(sys::PFTM_TCP_FIRST_PACKET).unwrap();
-    pf.set_timeout(sys::PFTM_TCP_FIRST_PACKET, original + 1)
+    let original = pf.timeout(Timeout::TcpFirstPacket).unwrap();
+    pf.set_timeout(Timeout::TcpFirstPacket, original + 1)
         .unwrap();
-    assert_eq!(
-        pf.timeout(sys::PFTM_TCP_FIRST_PACKET).unwrap(),
-        original + 1
-    );
-    pf.set_timeout(sys::PFTM_TCP_FIRST_PACKET, original)
-        .unwrap();
+    assert_eq!(pf.timeout(Timeout::TcpFirstPacket).unwrap(), original + 1);
+    pf.set_timeout(Timeout::TcpFirstPacket, original).unwrap();
 });
 
 device_test!(limit_round_trip, |pf| {
-    let index = sys::PF_LIMIT_STATES as i32;
+    let index = Limit::States;
     let original = pf.limit(index).unwrap();
     pf.set_limit(index, original + 1).unwrap();
     assert_eq!(pf.limit(index).unwrap(), original + 1);
@@ -295,6 +293,46 @@ device_test!(ipv4_network_table, |pf| {
     assert_eq!(loaded[0].pfra_net, 24);
 });
 
+device_test!(typed_table_addresses_and_negation, |pf| {
+    assert!(table_address_ipv4_network(Ipv4Addr::LOCALHOST, 33).is_err());
+    assert!(table_address_ipv6_network(Ipv6Addr::LOCALHOST, 129).is_err());
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut addresses = vec![
+        table_address_ipv4_network(Ipv4Addr::new(192, 0, 2, 0), 24).unwrap(),
+        table_address_ipv6("2001:db8::1".parse().unwrap()),
+        negate_table_address(table_address_ipv4(Ipv4Addr::new(192, 0, 2, 42)), true),
+    ];
+    assert_eq!(
+        pf.table_add_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        3
+    );
+    let loaded = pf.all_table_addresses(&mut table, 0).unwrap();
+    assert_eq!(loaded.len(), 3);
+    assert!(loaded.iter().any(|address| address.pfra_not == 1));
+});
+
+#[test]
+#[ignore = "the installed C libpfctl rejects addresses in a counter-enabled table"]
+fn counter_table_accepts_host_addresses() {
+    if std::env::var_os("LIBPFCTL_SAFE_API_JAIL").is_none() {
+        if root() {
+            run_in_jail("counter_table_accepts_host_addresses");
+        }
+        return;
+    }
+    let pf = Pfctl::open().unwrap();
+    let mut table = new_table(c"rust_safe_api", empty_anchor(), sys::PFR_TFLAG_COUNTERS).unwrap();
+    pf.add_table(&mut table, 0).unwrap();
+    let mut addresses = vec![table_address_ipv4(Ipv4Addr::new(192, 0, 2, 1))];
+    assert_eq!(
+        pf.table_add_addresses(&mut table, &mut addresses, 0)
+            .unwrap(),
+        1
+    );
+}
+
 device_test!(mixed_family_atomic_table_replacement, |pf| {
     let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
@@ -398,11 +436,7 @@ device_test!(missing_and_duplicate_table_errors, |pf| {
     assert_eq!(pf.add_table(&mut table, 0).unwrap(), 0);
 });
 
-device_test!(invalid_timeout_limit_and_rule_queries, |pf| {
-    assert!(pf.timeout(u32::MAX).is_err());
-    assert!(pf.set_timeout(u32::MAX, 1).is_err());
-    assert!(pf.limit(i32::MAX).is_err());
-    assert!(pf.set_limit(i32::MAX, 1).is_err());
+device_test!(invalid_rule_queries, |pf| {
     assert!(
         pf.rule(0, 0, empty_anchor(), sys::PF_RULESET_FILTER)
             .is_err()

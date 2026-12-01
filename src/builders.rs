@@ -1,23 +1,49 @@
 use crate::{
-    Direction, EthRule, PoolAddress, PoolType, Result, Rule, RuleAction, new_eth_rule,
-    new_pool_address, new_rule,
+    Direction, EthRule, PoolAddress, PoolType, Result, Rule, RuleAction, ScrubFlags, StateMode,
+    Timeout, new_eth_rule, new_pool_address, new_rule,
 };
 use libpfctl_sys as sys;
 use std::ffi::CStr;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+#[derive(Clone, Copy)]
+enum PoolRoute {
+    Route,
+    Reply,
+    Duplicate,
+}
+
+impl PoolRoute {
+    fn kind(self) -> u8 {
+        match self {
+            Self::Route => sys::PF_ROUTETO as u8,
+            Self::Reply => sys::PF_REPLYTO as u8,
+            Self::Duplicate => sys::PF_DUPTO as u8,
+        }
+    }
+
+    fn direction(self) -> u8 {
+        match self {
+            Self::Reply => Direction::In as u8,
+            _ => Direction::Out as u8,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct RuleBuilder {
     rule: Rule,
     pool: Option<PoolAddress>,
     route_pool: Option<PoolAddress>,
+    redirect_pool: Option<PoolAddress>,
 }
 
 pub struct BuiltRule {
     pub(crate) rule: Rule,
     pub(crate) pool: Option<PoolAddress>,
     pub(crate) route_pool: Option<PoolAddress>,
+    pub(crate) redirect_pool: Option<PoolAddress>,
 }
 
 impl BuiltRule {
@@ -32,6 +58,10 @@ impl BuiltRule {
     pub fn route_pool_address(&self) -> Option<&PoolAddress> {
         self.route_pool.as_ref()
     }
+
+    pub fn redirect_pool_address(&self) -> Option<&PoolAddress> {
+        self.redirect_pool.as_ref()
+    }
 }
 
 impl RuleBuilder {
@@ -43,6 +73,7 @@ impl RuleBuilder {
             rule,
             pool: None,
             route_pool: None,
+            redirect_pool: None,
         }
     }
 
@@ -58,6 +89,11 @@ impl RuleBuilder {
 
     pub fn ipv4(mut self) -> Self {
         self.rule.af = libc::AF_INET as u8;
+        self
+    }
+
+    pub fn ipv6(mut self) -> Self {
+        self.rule.af = libc::AF_INET6 as u8;
         self
     }
 
@@ -109,9 +145,13 @@ impl RuleBuilder {
         self
     }
 
-    pub fn keep_state(mut self) -> Self {
-        self.rule.keep_state = sys::PF_STATE_NORMAL as u8;
+    pub fn state_mode(mut self, mode: StateMode) -> Self {
+        self.rule.keep_state = mode as u8;
         self
+    }
+
+    pub fn keep_state(self) -> Self {
+        self.state_mode(StateMode::Normal)
     }
 
     pub fn source_tracking(mut self, maximum_states: u32) -> Self {
@@ -147,61 +187,92 @@ impl RuleBuilder {
         self
     }
 
-    pub fn nat64(mut self, address: Ipv6Addr, pool_type: PoolType) -> Self {
-        self = self.translation_ipv6(address, pool_type);
-        self.rule.af = libc::AF_INET as u8;
-        self.rule.naf = libc::AF_INET6 as u8;
-        self
-    }
-
-    pub fn nat46(mut self, address: Ipv4Addr, pool_type: PoolType) -> Self {
+    pub fn nat64(mut self, address: Ipv4Addr, pool_type: PoolType) -> Self {
         self = self.translation(address, pool_type);
         self.rule.af = libc::AF_INET6 as u8;
         self.rule.naf = libc::AF_INET as u8;
+        self.rule.rule_flag |= sys::PFRULE_AFTO;
         self
     }
 
-    pub fn route_to(mut self, address: Ipv4Addr) -> Self {
-        self = self.routing(address);
-        self.rule.rt = sys::PF_ROUTETO as u8;
-        self.rule.direction = Direction::Out as u8;
+    pub fn nat46(mut self, address: Ipv6Addr, pool_type: PoolType) -> Self {
+        self = self.translation_ipv6(address, pool_type);
+        self.rule.af = libc::AF_INET as u8;
+        self.rule.naf = libc::AF_INET6 as u8;
+        self.rule.rule_flag |= sys::PFRULE_AFTO;
         self
     }
 
-    pub fn reply_to(mut self, address: Ipv4Addr) -> Self {
-        self = self.routing(address);
-        self.rule.rt = sys::PF_REPLYTO as u8;
-        self.rule.direction = Direction::In as u8;
+    pub fn af_to_ipv4(mut self, source: Ipv4Addr, destination: Ipv6Addr) -> Self {
+        self = self.nat64(source, PoolType::RoundRobin);
+        self.redirect_pool = Some(pool_address_ipv6_network(destination, 96));
         self
     }
 
-    pub fn dup_to(mut self, address: Ipv4Addr) -> Self {
-        self = self.routing(address);
-        self.rule.rt = sys::PF_DUPTO as u8;
-        self.rule.direction = Direction::Out as u8;
+    pub fn af_to_ipv6(mut self, source: Ipv6Addr, destination: Ipv6Addr) -> Self {
+        self = self.nat46(source, PoolType::RoundRobin);
+        self.redirect_pool = Some(pool_address_ipv6_network(destination, 96));
         self
     }
 
-    fn routing(mut self, address: Ipv4Addr) -> Self {
+    pub fn route_to(self, address: Ipv4Addr) -> Self {
+        self.route(PoolRoute::Route, address)
+    }
+
+    pub fn route_to_on(self, address: Ipv4Addr, interface: &CStr) -> Result<Self> {
+        self.route_on(PoolRoute::Route, address, interface)
+    }
+
+    pub fn reply_to(self, address: Ipv4Addr) -> Self {
+        self.route(PoolRoute::Reply, address)
+    }
+
+    pub fn reply_to_on(self, address: Ipv4Addr, interface: &CStr) -> Result<Self> {
+        self.route_on(PoolRoute::Reply, address, interface)
+    }
+
+    pub fn dup_to(self, address: Ipv4Addr) -> Self {
+        self.route(PoolRoute::Duplicate, address)
+    }
+
+    pub fn dup_to_on(self, address: Ipv4Addr, interface: &CStr) -> Result<Self> {
+        self.route_on(PoolRoute::Duplicate, address, interface)
+    }
+
+    fn route(mut self, route: PoolRoute, address: Ipv4Addr) -> Self {
+        self.rule.rt = route.kind();
+        self.rule.direction = route.direction();
+        self.routing(address);
+        self
+    }
+
+    fn route_on(mut self, route: PoolRoute, address: Ipv4Addr, interface: &CStr) -> Result<Self> {
+        self = self.route(route, address);
+        write_array(
+            &mut self.route_pool.as_mut().unwrap().addr.ifname,
+            interface,
+            "route interface",
+        )?;
+        Ok(self)
+    }
+
+    fn routing(&mut self, address: Ipv4Addr) {
         self.rule.route.opts = PoolType::RoundRobin as u8;
         self.rule.route.tblidx = -1;
         self.route_pool = Some(pool_address(address));
+    }
+
+    pub fn scrub(mut self, flags: ScrubFlags) -> Self {
+        self.rule.scrub_flags = flags.bits();
         self
     }
 
-    pub fn scrub(mut self, flags: u16) -> Self {
-        self.rule.scrub_flags = flags;
-        self
+    pub fn modulate(self) -> Self {
+        self.state_mode(StateMode::Modulate)
     }
 
-    pub fn modulate(mut self) -> Self {
-        self.rule.keep_state = sys::PF_STATE_MODULATE as u8;
-        self
-    }
-
-    pub fn syncookies(mut self) -> Self {
-        self.rule.keep_state = sys::PF_STATE_SYNPROXY as u8;
-        self
+    pub fn syncookies(self) -> Self {
+        self.state_mode(StateMode::Synproxy)
     }
 
     pub fn os_fingerprint(mut self, fingerprint: u32) -> Self {
@@ -219,10 +290,14 @@ impl RuleBuilder {
         self
     }
 
-    pub fn timeout(mut self, timeout: u32, seconds: u32) -> Result<Self> {
+    pub fn timeout(mut self, timeout: Timeout, seconds: u32) -> Result<Self> {
         let index = timeout as usize;
         if index >= self.rule.timeout.len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid timeout").into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "timeout is not supported by this libpfctl ABI",
+            )
+            .into());
         }
         self.rule.timeout[index] = seconds;
         Ok(self)
@@ -243,6 +318,7 @@ impl RuleBuilder {
             rule: self.rule,
             pool: self.pool,
             route_pool: self.route_pool,
+            redirect_pool: self.redirect_pool,
         })
     }
 
@@ -299,6 +375,10 @@ pub fn pool_address(address: Ipv4Addr) -> PoolAddress {
 }
 
 pub fn pool_address_ipv6(address: Ipv6Addr) -> PoolAddress {
+    pool_address_ipv6_network(address, 128)
+}
+
+fn pool_address_ipv6_network(address: Ipv6Addr, prefix: u8) -> PoolAddress {
     let mut result = new_pool_address();
     result.af = libc::AF_INET6 as u8;
     result
@@ -311,8 +391,20 @@ pub fn pool_address_ipv6(address: Ipv6Addr) -> PoolAddress {
         .v6
         .__u6_addr
         .__u6_addr8 = address.octets();
-    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = ipv6_mask(prefix);
     result
+}
+
+fn ipv6_mask(prefix: u8) -> [u32; 4] {
+    std::array::from_fn(|index| {
+        let bits = prefix.saturating_sub(index as u8 * 32).min(32);
+        if bits == 0 {
+            0
+        } else {
+            u32::MAX << (32 - bits)
+        }
+        .to_be()
+    })
 }
 
 fn set_rule_ipv4(target: &mut sys::pf_rule_addr, address: Ipv4Addr) {

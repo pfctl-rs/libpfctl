@@ -1,11 +1,12 @@
 use crate::{
-    EthRule, EthRuleCall, Natlook, NatlookKey, Pfctl, PoolAddress, Result, Rule, RuleCall,
+    Error, EthRule, EthRuleCall, Natlook, NatlookKey, Pfctl, PoolAddress, Result, Rule, RuleCall,
     RulesInfo, Ruleset, StateKill, Table, TableAddress, TableChanges, check,
 };
 use libpfctl_sys as sys;
 use std::ffi::{CStr, CString};
 use std::io;
 use std::mem::MaybeUninit;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 impl Pfctl {
     pub fn eth_ruleset_count(&self, path: &CStr) -> Result<u32> {
@@ -469,6 +470,49 @@ pub fn new_eth_rule() -> EthRule {
 
 pub fn new_table_address() -> TableAddress {
     zeroed()
+}
+
+pub fn table_address_ipv4(address: Ipv4Addr) -> TableAddress {
+    table_address_ipv4_network(address, 32).unwrap()
+}
+
+pub fn table_address_ipv4_network(address: Ipv4Addr, prefix: u8) -> Result<TableAddress> {
+    if prefix > 32 {
+        return Err(invalid_prefix(prefix, 32));
+    }
+    let mut result = new_table_address();
+    result.pfra_af = libc::AF_INET as u8;
+    result.pfra_net = prefix;
+    result.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes(address.octets());
+    Ok(result)
+}
+
+pub fn table_address_ipv6(address: Ipv6Addr) -> TableAddress {
+    table_address_ipv6_network(address, 128).unwrap()
+}
+
+pub fn table_address_ipv6_network(address: Ipv6Addr, prefix: u8) -> Result<TableAddress> {
+    if prefix > 128 {
+        return Err(invalid_prefix(prefix, 128));
+    }
+    let mut result = new_table_address();
+    result.pfra_af = libc::AF_INET6 as u8;
+    result.pfra_net = prefix;
+    result.pfra_u._pfra_ip6addr.__u6_addr.__u6_addr8 = address.octets();
+    Ok(result)
+}
+
+pub fn negate_table_address(mut address: TableAddress, negated: bool) -> TableAddress {
+    address.pfra_not = u8::from(negated);
+    address
+}
+
+fn invalid_prefix(prefix: u8, maximum: u8) -> Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("prefix length {prefix} exceeds {maximum}"),
+    )
+    .into()
 }
 
 pub(crate) fn zeroed<T>() -> T {

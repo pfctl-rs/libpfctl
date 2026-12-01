@@ -1,6 +1,6 @@
 use libpfctl::{
-    Direction, EthRuleBuilder, PoolType, RuleAction, RuleBuilder, RulesetKind, TableFlags,
-    pool_address, pool_address_ipv6,
+    Direction, EthRuleBuilder, PoolType, RuleAction, RuleBuilder, RulesetKind, ScrubFlags,
+    StateMode, TableFlags, Timeout, pool_address, pool_address_ipv6,
 };
 use std::ffi::CString;
 use std::net::Ipv4Addr;
@@ -103,17 +103,45 @@ fn advanced_rule_fields_and_ipv6_pool() {
 #[test]
 fn nat64_and_nat46_family_selection() {
     let nat64 = RuleBuilder::new(RuleAction::Nat)
-        .nat64("2001:db8::1".parse().unwrap(), PoolType::RoundRobin)
+        .nat64(Ipv4Addr::new(192, 0, 2, 1), PoolType::RoundRobin)
         .build()
         .unwrap();
-    assert_eq!(nat64.rule().af, libc::AF_INET as u8);
-    assert_eq!(nat64.rule().naf, libc::AF_INET6 as u8);
+    assert_eq!(nat64.rule().af, libc::AF_INET6 as u8);
+    assert_eq!(nat64.rule().naf, libc::AF_INET as u8);
     let nat46 = RuleBuilder::new(RuleAction::Nat)
-        .nat46(Ipv4Addr::new(192, 0, 2, 1), PoolType::RoundRobin)
+        .nat46("2001:db8::1".parse().unwrap(), PoolType::RoundRobin)
         .build()
         .unwrap();
-    assert_eq!(nat46.rule().af, libc::AF_INET6 as u8);
-    assert_eq!(nat46.rule().naf, libc::AF_INET as u8);
+    assert_eq!(nat46.rule().af, libc::AF_INET as u8);
+    assert_eq!(nat46.rule().naf, libc::AF_INET6 as u8);
+
+    let af_to = RuleBuilder::new(RuleAction::Pass)
+        .af_to_ipv4(Ipv4Addr::new(192, 0, 2, 1), "64:ff9b::".parse().unwrap())
+        .build()
+        .unwrap();
+    assert_eq!(
+        af_to.rule().rule_flag & libpfctl::ffi::PFRULE_AFTO,
+        libpfctl::ffi::PFRULE_AFTO
+    );
+    assert_eq!(
+        af_to.redirect_pool_address().unwrap().af,
+        libc::AF_INET6 as u8
+    );
+    assert_eq!(
+        unsafe {
+            af_to
+                .redirect_pool_address()
+                .unwrap()
+                .addr
+                .addr
+                .v
+                .a
+                .mask
+                .__bindgen_anon_1
+                .addr32[3]
+        },
+        0
+    );
 }
 
 #[test]
@@ -137,14 +165,24 @@ fn routing_and_advanced_rule_options() {
         assert!(built.route_pool_address().is_some());
     }
 
+    let route = RuleBuilder::new(RuleAction::Pass)
+        .route_to_on(Ipv4Addr::new(192, 0, 2, 1), c"em0")
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(
+        &route.route_pool_address().unwrap().addr.ifname[..4],
+        &[b'e' as i8, b'm' as i8, b'0' as i8, 0]
+    );
+
     let built = RuleBuilder::new(RuleAction::Pass)
-        .scrub(libpfctl::ffi::PFRULE_RANDOMID as u16)
+        .scrub(ScrubFlags::RANDOM_ID | ScrubFlags::NO_DF)
         .modulate()
         .os_fingerprint(42)
         .tag(c"tagged")
         .unwrap()
         .max_states(500)
-        .timeout(libpfctl::ffi::PFTM_TCP_ESTABLISHED, 3600)
+        .timeout(Timeout::TcpEstablished, 3600)
         .unwrap()
         .build()
         .unwrap();
@@ -156,8 +194,9 @@ fn routing_and_advanced_rule_options() {
     );
     assert!(
         RuleBuilder::new(RuleAction::Pass)
-            .timeout(u32::MAX, 1)
-            .is_err()
+            .state_mode(StateMode::None)
+            .build()
+            .is_ok()
     );
     let syncookies = RuleBuilder::new(RuleAction::Pass)
         .syncookies()

@@ -80,10 +80,10 @@ fn run_router_test() {
     pf.add_table(&mut table, 0).unwrap();
     let mut table_address = new_table_address();
     table_address.pfra_af = libc::AF_INET as u8;
-    table_address.pfra_net = 24;
-    table_address.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes([192, 0, 2, 0]);
+    table_address.pfra_net = 32;
+    table_address.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes([192, 0, 2, 1]);
     let mut addresses = vec![table_address];
-    pf.table_add_addresses(&mut table, &mut addresses, 0)
+    pf.table_set_addresses(&mut table, &mut addresses, 0)
         .unwrap();
     let mut filter = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
     filter
@@ -170,6 +170,7 @@ fn server() {
     let mut byte = [0];
     stream.read_exact(&mut byte).unwrap();
     stream.write_all(&byte).unwrap();
+    thread::sleep(Duration::from_secs(1));
 }
 
 #[test]

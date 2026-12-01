@@ -205,6 +205,7 @@ impl RuleTransaction<'_> {
             rule,
             pool,
             route_pool,
+            redirect_pool,
         } = builder.build()?;
         if let Some(mut address) = pool {
             self.add_pool_address(&mut address, rule.action as i32)?;
@@ -214,6 +215,9 @@ impl RuleTransaction<'_> {
             ) {
                 self.add_pool_address(&mut address, sys::PF_RDR as i32)?;
             }
+        }
+        if let Some(mut address) = redirect_pool {
+            self.add_pool_address(&mut address, sys::PF_RDR as i32)?;
         }
         if let Some(mut address) = route_pool {
             self.add_pool_address(&mut address, sys::PF_RT as i32)?;
