@@ -1,8 +1,7 @@
 [package]
 name = "libpfctl"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
-rust-version = "1.85"
 license = "BSD-2-Clause"
 description = "Safe Rust bindings to FreeBSD libpfctl"
 repository = "https://github.com/pfctl-rs/libpfctl"

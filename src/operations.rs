@@ -81,7 +81,12 @@ impl Pfctl {
     pub fn rules_info(&self, path: &CStr, ruleset: u32) -> Result<RulesInfo> {
         let mut info = zeroed::<sys::pfctl_rules_info>();
         check(unsafe {
-            sys::pfctl_get_rules_info_h(self.handle.as_ptr(), &mut info, ruleset, path.as_ptr())
+            sys::pfctl_get_rules_info_h(
+                self.handle.as_ptr(),
+                &mut info,
+                ruleset_action(ruleset)?,
+                path.as_ptr(),
+            )
         })?;
         Ok(RulesInfo {
             count: info.nr,
@@ -119,7 +124,7 @@ impl Pfctl {
                 number,
                 ticket,
                 anchor.as_ptr(),
-                ruleset,
+                ruleset_action(ruleset)?,
                 &mut rule,
                 anchor_call.as_mut_ptr(),
                 clear,
@@ -513,6 +518,17 @@ fn invalid_prefix(prefix: u8, maximum: u8) -> Error {
         format!("prefix length {prefix} exceeds {maximum}"),
     )
     .into()
+}
+
+fn ruleset_action(ruleset: u32) -> Result<u32> {
+    match ruleset {
+        sys::PF_RULESET_SCRUB => Ok(sys::PF_SCRUB),
+        sys::PF_RULESET_FILTER => Ok(sys::PF_PASS),
+        sys::PF_RULESET_NAT => Ok(sys::PF_NAT),
+        sys::PF_RULESET_BINAT => Ok(sys::PF_BINAT),
+        sys::PF_RULESET_RDR => Ok(sys::PF_RDR),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid ruleset").into()),
+    }
 }
 
 pub(crate) fn zeroed<T>() -> T {

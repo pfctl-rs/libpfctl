@@ -23,6 +23,14 @@ pub struct RuleTransaction<'pf> {
 
 impl Pfctl {
     pub fn begin_many(&self, rulesets: &[RulesetKind]) -> Result<MultiRuleTransaction<'_>> {
+        self.begin_many_on(rulesets, empty_anchor())
+    }
+
+    pub fn begin_many_on(
+        &self,
+        rulesets: &[RulesetKind],
+        anchor: &CStr,
+    ) -> Result<MultiRuleTransaction<'_>> {
         if rulesets.is_empty() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -32,12 +40,8 @@ impl Pfctl {
         }
         let mut elements: Vec<_> = rulesets
             .iter()
-            .map(|ruleset| {
-                let mut element = unsafe { zeroed::<sys::pfioc_trans_pfioc_trans_e>() };
-                element.rs_num = *ruleset as i32;
-                element
-            })
-            .collect();
+            .map(|ruleset| transaction_element(*ruleset as u32, anchor))
+            .collect::<Result<_>>()?;
         let mut transaction = sys::pfioc_trans {
             size: elements.len() as i32,
             esize: size_of::<sys::pfioc_trans_pfioc_trans_e>() as i32,
@@ -68,19 +72,7 @@ impl Pfctl {
     }
 
     pub fn begin_rules(&self, ruleset: u32, anchor: &CStr) -> Result<RuleTransaction<'_>> {
-        let mut element = unsafe { zeroed::<sys::pfioc_trans_pfioc_trans_e>() };
-        element.rs_num = ruleset as i32;
-        let anchor = anchor.to_bytes_with_nul();
-        if anchor.len() > element.anchor.len() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "anchor path is too long",
-            )
-            .into());
-        }
-        for (target, source) in element.anchor.iter_mut().zip(anchor) {
-            *target = *source as _;
-        }
+        let mut element = transaction_element(ruleset, anchor)?;
         let mut transaction = sys::pfioc_trans {
             size: 1,
             esize: size_of::<sys::pfioc_trans_pfioc_trans_e>() as i32,
@@ -124,15 +116,31 @@ impl MultiRuleTransaction<'_> {
                     "ruleset is not part of this transaction",
                 )
             })?;
+        let anchor = unsafe { CStr::from_ptr(element.anchor.as_ptr()) };
         unsafe {
-            self.pf.add_rule(
-                rule,
-                empty_anchor(),
-                anchor_call,
-                element.ticket,
-                self.pool_ticket,
-            )
+            self.pf
+                .add_rule(rule, anchor, anchor_call, element.ticket, self.pool_ticket)
         }
+    }
+
+    pub fn add_built_rule(
+        &mut self,
+        ruleset: RulesetKind,
+        builder: RuleBuilder,
+        anchor_call: &CStr,
+    ) -> Result<()> {
+        let element = self
+            .elements
+            .iter()
+            .find(|element| element.rs_num == ruleset as i32)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "ruleset is not part of this transaction",
+                )
+            })?;
+        let anchor = unsafe { CStr::from_ptr(element.anchor.as_ptr()) };
+        add_built_rule(self.pf, builder, anchor, anchor_call, element.ticket)
     }
 
     pub fn add_eth_rule(&mut self, rule: &EthRule, anchor_call: &CStr) -> Result<()> {
@@ -146,9 +154,10 @@ impl MultiRuleTransaction<'_> {
                     "Ethernet rules are not part of this transaction",
                 )
             })?;
+        let anchor = unsafe { CStr::from_ptr(element.anchor.as_ptr()) };
         unsafe {
             self.pf
-                .add_eth_rule(rule, empty_anchor(), anchor_call, element.ticket)
+                .add_eth_rule(rule, anchor, anchor_call, element.ticket)
         }
     }
 
@@ -201,28 +210,8 @@ impl RuleTransaction<'_> {
     }
 
     pub fn add_built_rule(&mut self, builder: RuleBuilder, anchor_call: &CStr) -> Result<()> {
-        let BuiltRule {
-            rule,
-            pool,
-            route_pool,
-            redirect_pool,
-        } = builder.build()?;
-        if let Some(mut address) = pool {
-            self.add_pool_address(&mut address, rule.action as i32)?;
-            if matches!(
-                crate::RuleAction::try_from(rule.action)?,
-                crate::RuleAction::Nat | crate::RuleAction::Binat
-            ) {
-                self.add_pool_address(&mut address, sys::PF_RDR as i32)?;
-            }
-        }
-        if let Some(mut address) = redirect_pool {
-            self.add_pool_address(&mut address, sys::PF_RDR as i32)?;
-        }
-        if let Some(mut address) = route_pool {
-            self.add_pool_address(&mut address, sys::PF_RT as i32)?;
-        }
-        self.add_rule(&rule, anchor_call)
+        let anchor = unsafe { CStr::from_ptr(self.element.anchor.as_ptr()) };
+        add_built_rule(self.pf, builder, anchor, anchor_call, self.element.ticket)
     }
 
     pub fn add_pool_address(&self, address: &mut PoolAddress, which: i32) -> Result<()> {
@@ -289,6 +278,60 @@ impl Drop for RuleTransaction<'_> {
             };
         }
     }
+}
+
+fn transaction_element(ruleset: u32, anchor: &CStr) -> Result<sys::pfioc_trans_pfioc_trans_e> {
+    let mut element = unsafe { zeroed::<sys::pfioc_trans_pfioc_trans_e>() };
+    element.rs_num = ruleset as i32;
+    let anchor = anchor.to_bytes_with_nul();
+    if anchor.len() > element.anchor.len() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "anchor path is too long",
+        )
+        .into());
+    }
+    for (target, source) in element.anchor.iter_mut().zip(anchor) {
+        *target = *source as _;
+    }
+    Ok(element)
+}
+
+fn add_built_rule(
+    pf: &Pfctl,
+    builder: RuleBuilder,
+    anchor: &CStr,
+    anchor_call: &CStr,
+    ticket: u32,
+) -> Result<()> {
+    let BuiltRule {
+        rule,
+        pool,
+        route_pool,
+        redirect_pool,
+    } = builder.build()?;
+    let pool_ticket = pf.begin_addresses()?;
+    let add_pool_address = |mut address: PoolAddress, which: i32| {
+        address.action = sys::PF_CHANGE_ADD_TAIL;
+        address.ticket = pool_ticket;
+        pf.add_address(&mut address, which)
+    };
+    if let Some(address) = pool {
+        add_pool_address(address, rule.action as i32)?;
+        if matches!(
+            crate::RuleAction::try_from(rule.action)?,
+            crate::RuleAction::Nat | crate::RuleAction::Binat
+        ) {
+            add_pool_address(address, sys::PF_RDR as i32)?;
+        }
+    }
+    if let Some(address) = redirect_pool {
+        add_pool_address(address, sys::PF_RDR as i32)?;
+    }
+    if let Some(address) = route_pool {
+        add_pool_address(address, sys::PF_RT as i32)?;
+    }
+    unsafe { pf.add_rule(&rule, anchor, anchor_call, ticket, pool_ticket) }
 }
 
 fn ioctl<T>(fd: i32, request: u32, value: &mut T) -> Result<()> {

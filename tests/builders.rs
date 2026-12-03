@@ -86,7 +86,7 @@ fn advanced_rule_fields_and_ipv6_pool() {
         .unwrap();
     assert_eq!(built.rule().src.port_op, libpfctl::ffi::PF_OP_EQ as u8);
     assert_eq!(built.rule().dst.port[0], 443u16.to_be());
-    assert_eq!(built.rule().label[0][0], b'h' as i8);
+    assert_eq!(built.rule().label[0][0], b'h' as _);
 
     let built = RuleBuilder::new(RuleAction::Nat)
         .translation_ipv6("2001:db8::1".parse().unwrap(), PoolType::RoundRobin)
@@ -172,7 +172,7 @@ fn routing_and_advanced_rule_options() {
         .unwrap();
     assert_eq!(
         &route.route_pool_address().unwrap().addr.ifname[..4],
-        &[b'e' as i8, b'm' as i8, b'0' as i8, 0]
+        &[b'e' as _, b'm' as _, b'0' as _, 0]
     );
 
     let built = RuleBuilder::new(RuleAction::Pass)
@@ -222,4 +222,94 @@ fn ethernet_builder_and_table_flags() {
     assert_ne!(flags.bits(), 0);
     let address = pool_address(Ipv4Addr::LOCALHOST);
     assert_eq!(address.af, libc::AF_INET as u8);
+}
+
+#[test]
+fn tables_preserve_ipv6_and_network_setters_validate_prefixes() {
+    let built = RuleBuilder::new(RuleAction::Pass)
+        .ipv6()
+        .source_table(c"source")
+        .unwrap()
+        .destination_table(c"destination")
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(built.rule().af, libc::AF_INET6 as u8);
+
+    let built = RuleBuilder::new(RuleAction::Pass)
+        .source_ipv4_network(Ipv4Addr::new(192, 0, 2, 0), 24)
+        .unwrap()
+        .source_negated()
+        .destination_ipv6_network("2001:db8::".parse().unwrap(), 64)
+        .unwrap()
+        .destination_negated()
+        .build()
+        .unwrap();
+    assert_eq!(built.rule().src.neg, 1);
+    assert_eq!(built.rule().dst.neg, 1);
+    assert_eq!(
+        unsafe { built.rule().src.addr.v.a.mask.__bindgen_anon_1.addr32[0] },
+        0xffffff00u32.to_be()
+    );
+    assert_eq!(
+        unsafe { built.rule().dst.addr.v.a.mask.__bindgen_anon_1.addr32[2] },
+        0
+    );
+    assert!(
+        RuleBuilder::new(RuleAction::Pass)
+            .source_ipv4_network(Ipv4Addr::LOCALHOST, 33)
+            .is_err()
+    );
+    assert!(
+        RuleBuilder::new(RuleAction::Pass)
+            .destination_ipv6_network(Ipv4Addr::LOCALHOST.to_ipv6_mapped(), 129)
+            .is_err()
+    );
+}
+
+#[test]
+fn remaining_filter_and_port_options() {
+    let built = RuleBuilder::new(RuleAction::Pass)
+        .quick()
+        .natpass()
+        .tagged(c"container")
+        .unwrap()
+        .tcp_flags(0x02_u8, (0x02 | 0x10) as u8)
+        .source_dynamic_interface(c"self")
+        .unwrap()
+        .destination_dynamic_interface(c"em0")
+        .unwrap()
+        .source_port_range(1024, 65535)
+        .destination_port_range(8000, 8999)
+        .build()
+        .unwrap();
+    let rule = built.rule();
+    assert_eq!(rule.quick, 1);
+    assert_eq!(rule.natpass, 1);
+    assert_eq!(rule.match_tagname[0], b'c' as _);
+    assert_eq!(rule.flags, 0x02_u8);
+    assert_eq!(rule.flagset, (0x02 | 0x10) as u8);
+    assert_eq!(rule.src.addr.type_, libpfctl::ffi::PF_ADDR_DYNIFTL as u8);
+    assert_eq!(rule.dst.addr.type_, libpfctl::ffi::PF_ADDR_DYNIFTL as u8);
+    assert_eq!(rule.src.port_op, libpfctl::ffi::PF_OP_RRG as u8);
+    assert_eq!(rule.dst.port, [8000u16.to_be(), 8999u16.to_be()]);
+}
+
+#[test]
+fn dynamic_translation_pool_and_proxy_ports() {
+    let built = RuleBuilder::new(RuleAction::Rdr)
+        .ipv6()
+        .translation_dynamic_interface(c"em0", PoolType::RoundRobin)
+        .unwrap()
+        .rpool_proxy_port(1024, 2048)
+        .build()
+        .unwrap();
+    let pool = built.pool_address().unwrap();
+    assert_eq!(pool.af, libc::AF_INET6 as u8);
+    assert_eq!(pool.addr.addr.type_, libpfctl::ffi::PF_ADDR_DYNIFTL as u8);
+    assert_eq!(unsafe { pool.addr.addr.v.ifname[0] }, b'e' as _);
+    assert_eq!(
+        unsafe { built.rule().__bindgen_anon_1.rpool.proxy_port },
+        [1024, 2048]
+    );
 }

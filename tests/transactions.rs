@@ -403,3 +403,91 @@ fn run_in_jail(test: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+device_test!(anchored_multi_ruleset_builder_commit, |pf| {
+    let mut transaction = pf
+        .begin_many_on(
+            &[RulesetKind::Nat, RulesetKind::Rdr, RulesetKind::Filter],
+            c"multi_anchor",
+        )
+        .unwrap();
+    transaction
+        .add_built_rule(
+            RulesetKind::Nat,
+            RuleBuilder::new(RuleAction::Nat)
+                .direction(Direction::Out)
+                .interface(c"lo0")
+                .unwrap()
+                .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction
+        .add_built_rule(
+            RulesetKind::Rdr,
+            RuleBuilder::new(RuleAction::Rdr)
+                .direction(Direction::In)
+                .interface(c"lo0")
+                .unwrap()
+                .translation("192.0.2.2".parse().unwrap(), PoolType::RoundRobin),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction
+        .add_built_rule(
+            RulesetKind::Filter,
+            RuleBuilder::new(RuleAction::Pass).quick(),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+    let anchor = pf.root_anchors().unwrap().next().unwrap().unwrap();
+    assert_eq!(anchor.name(), c"multi_anchor");
+    let nat = anchor.rules(pf, sys::PF_RULESET_NAT).unwrap().len();
+    let rdr = anchor.rules(pf, sys::PF_RULESET_RDR).unwrap().len();
+    assert_eq!((nat, rdr), (1, 1));
+    assert_eq!(anchor.rules(pf, sys::PF_RULESET_FILTER).unwrap().len(), 1);
+});
+
+device_test!(multiple_nat_rules_use_independent_pool_tickets, |pf| {
+    let mut transaction = pf.begin(RulesetKind::Nat, empty_anchor()).unwrap();
+    for address in ["192.0.2.1", "192.0.2.2"] {
+        transaction
+            .add_built_rule(
+                RuleBuilder::new(RuleAction::Nat)
+                    .direction(Direction::Out)
+                    .interface(c"lo0")
+                    .unwrap()
+                    .translation(address.parse().unwrap(), PoolType::RoundRobin),
+                empty_anchor(),
+            )
+            .unwrap();
+    }
+    transaction.commit().unwrap();
+    let nat = pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap().len();
+    let rdr = pf.rules(empty_anchor(), sys::PF_RULESET_RDR).unwrap().len();
+    assert_eq!(nat + rdr, 2);
+});
+
+device_test!(anchored_nat_builder_commit, |pf| {
+    let mut transaction = pf
+        .begin_many_on(&[RulesetKind::Nat], c"nat_anchor")
+        .unwrap();
+    transaction
+        .add_built_rule(
+            RulesetKind::Nat,
+            RuleBuilder::new(RuleAction::Nat)
+                .direction(Direction::Out)
+                .interface(c"lo0")
+                .unwrap()
+                .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+    let anchor = pf.root_anchors().unwrap().next().unwrap().unwrap();
+    assert_eq!(anchor.name(), c"nat_anchor");
+    let nat = anchor.rules(pf, sys::PF_RULESET_NAT).unwrap().len();
+    let rdr = anchor.rules(pf, sys::PF_RULESET_RDR).unwrap().len();
+    assert_eq!((nat, rdr), (1, 0));
+});

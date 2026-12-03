@@ -3,7 +3,7 @@ use crate::{
     Timeout, new_eth_rule, new_pool_address, new_rule,
 };
 use libpfctl_sys as sys;
-use std::ffi::CStr;
+use std::ffi::{CStr, c_char};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -82,6 +82,16 @@ impl RuleBuilder {
         self
     }
 
+    pub fn quick(mut self) -> Self {
+        self.rule.quick = 1;
+        self
+    }
+
+    pub fn natpass(mut self) -> Self {
+        self.rule.natpass = 1;
+        self
+    }
+
     pub fn interface(mut self, interface: &CStr) -> Result<Self> {
         write_array(&mut self.rule.ifname, interface, "interface")?;
         Ok(self)
@@ -97,29 +107,75 @@ impl RuleBuilder {
         self
     }
 
-    pub fn source_ipv4(mut self, address: Ipv4Addr) -> Self {
-        set_rule_ipv4(&mut self.rule.src, address);
+    pub fn source_ipv4(self, address: Ipv4Addr) -> Self {
+        self.source_ipv4_network(address, 32).unwrap()
+    }
+
+    pub fn source_ipv4_network(mut self, address: Ipv4Addr, prefix: u8) -> Result<Self> {
+        set_rule_ipv4(&mut self.rule.src, address, prefix)?;
         self.rule.af = libc::AF_INET as u8;
+        Ok(self)
+    }
+
+    pub fn destination_ipv4(self, address: Ipv4Addr) -> Self {
+        self.destination_ipv4_network(address, 32).unwrap()
+    }
+
+    pub fn destination_ipv4_network(mut self, address: Ipv4Addr, prefix: u8) -> Result<Self> {
+        set_rule_ipv4(&mut self.rule.dst, address, prefix)?;
+        self.rule.af = libc::AF_INET as u8;
+        Ok(self)
+    }
+
+    pub fn source_ipv6(self, address: Ipv6Addr) -> Self {
+        self.source_ipv6_network(address, 128).unwrap()
+    }
+
+    pub fn source_ipv6_network(mut self, address: Ipv6Addr, prefix: u8) -> Result<Self> {
+        set_rule_ipv6(&mut self.rule.src, address, prefix)?;
+        self.rule.af = libc::AF_INET6 as u8;
+        Ok(self)
+    }
+
+    pub fn destination_ipv6(self, address: Ipv6Addr) -> Self {
+        self.destination_ipv6_network(address, 128).unwrap()
+    }
+
+    pub fn destination_ipv6_network(mut self, address: Ipv6Addr, prefix: u8) -> Result<Self> {
+        set_rule_ipv6(&mut self.rule.dst, address, prefix)?;
+        self.rule.af = libc::AF_INET6 as u8;
+        Ok(self)
+    }
+
+    pub fn source_negated(mut self) -> Self {
+        self.rule.src.neg = 1;
         self
     }
 
-    pub fn destination_ipv4(mut self, address: Ipv4Addr) -> Self {
-        set_rule_ipv4(&mut self.rule.dst, address);
-        self.rule.af = libc::AF_INET as u8;
+    pub fn destination_negated(mut self) -> Self {
+        self.rule.dst.neg = 1;
         self
+    }
+
+    pub fn source_dynamic_interface(mut self, interface: &CStr) -> Result<Self> {
+        set_dynamic_interface(&mut self.rule.src.addr, interface)?;
+        Ok(self)
+    }
+
+    pub fn destination_dynamic_interface(mut self, interface: &CStr) -> Result<Self> {
+        set_dynamic_interface(&mut self.rule.dst.addr, interface)?;
+        Ok(self)
     }
 
     pub fn source_table(mut self, table: &CStr) -> Result<Self> {
         self.rule.src.addr.type_ = sys::PF_ADDR_TABLE as u8;
         write_array(unsafe { &mut self.rule.src.addr.v.tblname }, table, "table")?;
-        self.rule.af = libc::AF_INET as u8;
         Ok(self)
     }
 
     pub fn destination_table(mut self, table: &CStr) -> Result<Self> {
         self.rule.dst.addr.type_ = sys::PF_ADDR_TABLE as u8;
         write_array(unsafe { &mut self.rule.dst.addr.v.tblname }, table, "table")?;
-        self.rule.af = libc::AF_INET as u8;
         Ok(self)
     }
 
@@ -135,6 +191,18 @@ impl RuleBuilder {
         self
     }
 
+    pub fn source_port_range(mut self, start: u16, end: u16) -> Self {
+        self.rule.src.port = [start.to_be(), end.to_be()];
+        self.rule.src.port_op = sys::PF_OP_RRG as u8;
+        self
+    }
+
+    pub fn destination_port_range(mut self, start: u16, end: u16) -> Self {
+        self.rule.dst.port = [start.to_be(), end.to_be()];
+        self.rule.dst.port_op = sys::PF_OP_RRG as u8;
+        self
+    }
+
     pub fn label(mut self, label: &CStr) -> Result<Self> {
         write_array(&mut self.rule.label[0], label, "label")?;
         Ok(self)
@@ -142,6 +210,12 @@ impl RuleBuilder {
 
     pub fn protocol(mut self, protocol: u8) -> Self {
         self.rule.proto = protocol;
+        self
+    }
+
+    pub fn tcp_flags(mut self, flags: u8, flagset: u8) -> Self {
+        self.rule.flags = flags;
+        self.rule.flagset = flagset;
         self
     }
 
@@ -184,6 +258,30 @@ impl RuleBuilder {
         self.rule.__bindgen_anon_1.rpool.opts = pool_type as u8;
         self.rule.__bindgen_anon_1.rpool.tblidx = -1;
         self.pool = Some(pool_address_ipv6(address));
+        self
+    }
+
+    pub fn translation_dynamic_interface(
+        mut self,
+        interface: &CStr,
+        pool_type: PoolType,
+    ) -> Result<Self> {
+        if self.rule.af == 0 {
+            self.rule.af = libc::AF_INET as u8;
+        }
+        self.rule.nat.opts = pool_type as u8;
+        self.rule.nat.tblidx = -1;
+        self.rule.__bindgen_anon_1.rpool.opts = pool_type as u8;
+        self.rule.__bindgen_anon_1.rpool.tblidx = -1;
+        let mut address = new_pool_address();
+        address.af = self.rule.af;
+        set_dynamic_interface(&mut address.addr.addr, interface)?;
+        self.pool = Some(address);
+        Ok(self)
+    }
+
+    pub fn rpool_proxy_port(mut self, start: u16, end: u16) -> Self {
+        self.rule.__bindgen_anon_1.rpool.proxy_port = [start, end];
         self
     }
 
@@ -282,6 +380,11 @@ impl RuleBuilder {
 
     pub fn tag(mut self, tag: &CStr) -> Result<Self> {
         write_array(&mut self.rule.tagname, tag, "tag")?;
+        Ok(self)
+    }
+
+    pub fn tagged(mut self, tag: &CStr) -> Result<Self> {
+        write_array(&mut self.rule.match_tagname, tag, "tag")?;
         Ok(self)
     }
 
@@ -407,12 +510,56 @@ fn ipv6_mask(prefix: u8) -> [u32; 4] {
     })
 }
 
-fn set_rule_ipv4(target: &mut sys::pf_rule_addr, address: Ipv4Addr) {
+fn set_rule_ipv4(target: &mut sys::pf_rule_addr, address: Ipv4Addr, prefix: u8) -> Result<()> {
+    if prefix > 32 {
+        return Err(invalid_prefix(prefix, 32));
+    }
     target.addr.v.a.addr.__bindgen_anon_1.v4.s_addr = u32::from_ne_bytes(address.octets());
-    target.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    target.addr.v.a.mask.__bindgen_anon_1.addr32 = [ipv4_mask(prefix), 0, 0, 0];
+    Ok(())
 }
 
-fn write_array<const N: usize>(target: &mut [i8; N], value: &CStr, field: &str) -> Result<()> {
+fn set_rule_ipv6(target: &mut sys::pf_rule_addr, address: Ipv6Addr, prefix: u8) -> Result<()> {
+    if prefix > 128 {
+        return Err(invalid_prefix(prefix, 128));
+    }
+    target
+        .addr
+        .v
+        .a
+        .addr
+        .__bindgen_anon_1
+        .v6
+        .__u6_addr
+        .__u6_addr8 = address.octets();
+    target.addr.v.a.mask.__bindgen_anon_1.addr32 = ipv6_mask(prefix);
+    Ok(())
+}
+
+fn set_dynamic_interface(target: &mut sys::pf_addr_wrap, interface: &CStr) -> Result<()> {
+    target.type_ = sys::PF_ADDR_DYNIFTL as u8;
+    write_array(unsafe { &mut target.v.ifname }, interface, "interface")?;
+    target.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    Ok(())
+}
+
+fn ipv4_mask(prefix: u8) -> u32 {
+    if prefix == 0 {
+        0
+    } else {
+        (u32::MAX << (32 - prefix)).to_be()
+    }
+}
+
+fn invalid_prefix(prefix: u8, maximum: u8) -> crate::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("prefix length {prefix} exceeds {maximum}"),
+    )
+    .into()
+}
+
+fn write_array<const N: usize>(target: &mut [c_char; N], value: &CStr, field: &str) -> Result<()> {
     let bytes = value.to_bytes_with_nul();
     if bytes.len() > N {
         return Err(io::Error::new(
@@ -422,7 +569,7 @@ fn write_array<const N: usize>(target: &mut [i8; N], value: &CStr, field: &str) 
         .into());
     }
     for (target, source) in target.iter_mut().zip(bytes) {
-        *target = *source as i8;
+        *target = *source as c_char;
     }
     Ok(())
 }
