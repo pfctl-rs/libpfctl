@@ -354,8 +354,8 @@ impl Pfctl {
         capacity: usize,
         flags: i32,
     ) -> Result<Vec<TableAddress>> {
-        let mut addresses = vec![zeroed::<TableAddress>(); capacity];
         let mut size = c_len(capacity)?;
+        let mut addresses = vec![zeroed::<TableAddress>(); capacity];
         check(unsafe {
             sys::pfctl_table_get_addrs(self.fd(), table, addresses.as_mut_ptr(), &mut size, flags)
         })?;

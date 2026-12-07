@@ -361,6 +361,10 @@ device_test!(table_address_capacity_error, |pf| {
     pf.table_add_addresses(&mut table, &mut addresses, 0)
         .unwrap();
     assert!(pf.table_addresses(&mut table, 0, 0).is_err());
+    assert!(matches!(
+        pf.table_addresses(&mut table, usize::MAX, 0),
+        Err(libpfctl::Error::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput
+    ));
 });
 
 device_test!(replace_and_delete_table_addresses, |pf| {
