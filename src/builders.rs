@@ -316,7 +316,7 @@ impl RuleBuilder {
         self.rule.nat.tblidx = 0;
         self.rule.__bindgen_anon_1.rdr.tblidx = 0;
         set_rule_ipv6(&mut self.rule.dst, destination, 96).unwrap();
-        self.redirect_pool = Some(pool_address_ipv6_network(destination, 96));
+        self.redirect_pool = None;
         self
     }
 

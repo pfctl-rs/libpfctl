@@ -141,10 +141,7 @@ fn nat64_and_nat46_family_selection() {
     assert_eq!(af_to.rule().nat.opts, PoolType::None as u8);
     assert_eq!(af_to.rule().nat.tblidx, 0);
     assert_eq!(unsafe { af_to.rule().__bindgen_anon_1.rdr.tblidx }, 0);
-    assert_eq!(
-        af_to.redirect_pool_address().unwrap().af,
-        libc::AF_INET6 as u8
-    );
+    assert!(af_to.redirect_pool_address().is_none());
     assert_eq!(
         unsafe {
             af_to
@@ -164,21 +161,6 @@ fn nat64_and_nat46_family_selection() {
     assert_eq!(
         unsafe { af_to.rule().dst.addr.v.a.mask.__bindgen_anon_1.addr32 },
         [u32::MAX.to_be(), u32::MAX.to_be(), u32::MAX.to_be(), 0]
-    );
-    assert_eq!(
-        unsafe {
-            af_to
-                .redirect_pool_address()
-                .unwrap()
-                .addr
-                .addr
-                .v
-                .a
-                .mask
-                .__bindgen_anon_1
-                .addr32[3]
-        },
-        0
     );
 }
 

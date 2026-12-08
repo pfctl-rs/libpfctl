@@ -314,7 +314,6 @@ device_test!(typed_table_addresses_and_negation, |pf| {
 });
 
 #[test]
-#[ignore = "the installed C libpfctl rejects addresses in a counter-enabled table"]
 fn counter_table_accepts_host_addresses() {
     if std::env::var_os("LIBPFCTL_SAFE_API_JAIL").is_none() {
         if root() {

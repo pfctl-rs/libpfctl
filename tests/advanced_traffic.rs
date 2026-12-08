@@ -204,7 +204,6 @@ fn dup_to_duplicates_udp_traffic() {
 }
 
 #[test]
-#[ignore = "Rust-built NAT64 rules do not translate traffic on FreeBSD"]
 fn nat64_forwards_udp_traffic() {
     network_test(|test| {
         if worker(test) {

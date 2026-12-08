@@ -8,6 +8,14 @@ use std::io;
 use std::mem::MaybeUninit;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+// Address operations identify the table by name and anchor. PF rejects creation flags here.
+fn table_key(table: &Table) -> Table {
+    Table {
+        pfrt_flags: 0,
+        ..*table
+    }
+}
+
 impl Pfctl {
     pub fn eth_ruleset_count(&self, path: &CStr) -> Result<u32> {
         let mut info = zeroed::<sys::pfctl_eth_rulesets_info>();
@@ -287,7 +295,7 @@ impl Pfctl {
         check(unsafe {
             sys::pfctl_table_add_addrs_h(
                 self.handle.as_ptr(),
-                table,
+                &mut table_key(table),
                 addresses.as_mut_ptr(),
                 c_len(addresses.len())?,
                 &mut added,
@@ -307,7 +315,7 @@ impl Pfctl {
         check(unsafe {
             sys::pfctl_table_del_addrs_h(
                 self.handle.as_ptr(),
-                table,
+                &mut table_key(table),
                 addresses.as_mut_ptr(),
                 c_len(addresses.len())?,
                 &mut deleted,
@@ -331,7 +339,7 @@ impl Pfctl {
         check(unsafe {
             sys::pfctl_table_set_addrs(
                 self.fd(),
-                table,
+                &mut table_key(table),
                 addresses.as_mut_ptr(),
                 c_len(addresses.len())?,
                 &mut remaining,
@@ -357,7 +365,13 @@ impl Pfctl {
         let mut size = c_len(capacity)?;
         let mut addresses = vec![zeroed::<TableAddress>(); capacity];
         check(unsafe {
-            sys::pfctl_table_get_addrs(self.fd(), table, addresses.as_mut_ptr(), &mut size, flags)
+            sys::pfctl_table_get_addrs(
+                self.fd(),
+                &mut table_key(table),
+                addresses.as_mut_ptr(),
+                &mut size,
+                flags,
+            )
         })?;
         let size = usize::try_from(size).map_err(|_| {
             io::Error::new(
@@ -384,7 +398,7 @@ impl Pfctl {
             check(unsafe {
                 sys::pfctl_table_get_addrs(
                     self.fd(),
-                    table,
+                    &mut table_key(table),
                     addresses.as_mut_ptr(),
                     &mut size,
                     flags,
