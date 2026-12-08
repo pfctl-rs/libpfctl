@@ -317,7 +317,12 @@ fn add_built_rule(
         pf.add_address(&mut address, which)
     };
     if let Some(address) = pool {
-        add_pool_address(address, rule.action as i32)?;
+        let which = if rule.rule_flag & sys::PFRULE_AFTO != 0 {
+            sys::PF_NAT as i32
+        } else {
+            rule.action as i32
+        };
+        add_pool_address(address, which)?;
         if matches!(
             crate::RuleAction::try_from(rule.action)?,
             crate::RuleAction::Nat | crate::RuleAction::Binat

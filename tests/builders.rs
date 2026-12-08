@@ -71,6 +71,21 @@ fn nat_builder_creates_translation_pool() {
         .unwrap();
     assert!(built.pool_address().is_some());
     assert_eq!(built.rule().nat.opts, PoolType::RoundRobin as u8);
+    assert_eq!(
+        unsafe {
+            built
+                .pool_address()
+                .unwrap()
+                .addr
+                .addr
+                .v
+                .a
+                .mask
+                .__bindgen_anon_1
+                .addr32
+        },
+        [u32::MAX, 0, 0, 0]
+    );
 }
 
 #[test]
@@ -123,9 +138,32 @@ fn nat64_and_nat46_family_selection() {
         af_to.rule().rule_flag & libpfctl::ffi::PFRULE_AFTO,
         libpfctl::ffi::PFRULE_AFTO
     );
+    assert_eq!(af_to.rule().nat.opts, PoolType::None as u8);
+    assert_eq!(af_to.rule().nat.tblidx, 0);
+    assert_eq!(unsafe { af_to.rule().__bindgen_anon_1.rdr.tblidx }, 0);
     assert_eq!(
         af_to.redirect_pool_address().unwrap().af,
         libc::AF_INET6 as u8
+    );
+    assert_eq!(
+        unsafe {
+            af_to
+                .rule()
+                .dst
+                .addr
+                .v
+                .a
+                .addr
+                .__bindgen_anon_1
+                .v6
+                .__u6_addr
+                .__u6_addr8
+        },
+        "64:ff9b::".parse::<std::net::Ipv6Addr>().unwrap().octets()
+    );
+    assert_eq!(
+        unsafe { af_to.rule().dst.addr.v.a.mask.__bindgen_anon_1.addr32 },
+        [u32::MAX.to_be(), u32::MAX.to_be(), u32::MAX.to_be(), 0]
     );
     assert_eq!(
         unsafe {
@@ -275,6 +313,8 @@ fn remaining_filter_and_port_options() {
         .tagged(c"container")
         .unwrap()
         .tcp_flags(0x02_u8, (0x02 | 0x10) as u8)
+        .icmp_type(135)
+        .if_bound()
         .source_dynamic_interface(c"self")
         .unwrap()
         .destination_dynamic_interface(c"em0")
@@ -289,6 +329,11 @@ fn remaining_filter_and_port_options() {
     assert_eq!(rule.match_tagname[0], b'c' as _);
     assert_eq!(rule.flags, 0x02_u8);
     assert_eq!(rule.flagset, (0x02 | 0x10) as u8);
+    assert_eq!(rule.type_, 136);
+    assert_eq!(
+        rule.rule_flag & libpfctl::ffi::PFRULE_IFBOUND,
+        libpfctl::ffi::PFRULE_IFBOUND
+    );
     assert_eq!(rule.src.addr.type_, libpfctl::ffi::PF_ADDR_DYNIFTL as u8);
     assert_eq!(rule.dst.addr.type_, libpfctl::ffi::PF_ADDR_DYNIFTL as u8);
     assert_eq!(rule.src.port_op, libpfctl::ffi::PF_OP_RRG as u8);

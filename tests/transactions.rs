@@ -194,6 +194,28 @@ device_test!(safe_rdr_builder_with_pool, |pf| {
     transaction.commit().unwrap();
 });
 
+device_test!(safe_af_to_builder_with_pool, |pf| {
+    let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    transaction
+        .add_built_rule(
+            RuleBuilder::new(RuleAction::Pass)
+                .direction(Direction::In)
+                .interface(c"lo0")
+                .unwrap()
+                .af_to_ipv4("192.0.2.1".parse().unwrap(), "64:ff9b::".parse().unwrap())
+                .keep_state(),
+            empty_anchor(),
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+    assert_eq!(
+        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap()
+            .len(),
+        1
+    );
+});
+
 device_test!(safe_route_to_builder_with_pool, |pf| {
     let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
     transaction

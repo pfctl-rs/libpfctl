@@ -213,6 +213,11 @@ impl RuleBuilder {
         self
     }
 
+    pub fn icmp_type(mut self, icmp_type: u8) -> Self {
+        self.rule.type_ = u16::from(icmp_type) + 1;
+        self
+    }
+
     pub fn tcp_flags(mut self, flags: u8, flagset: u8) -> Self {
         self.rule.flags = flags;
         self.rule.flagset = flagset;
@@ -226,6 +231,11 @@ impl RuleBuilder {
 
     pub fn keep_state(self) -> Self {
         self.state_mode(StateMode::Normal)
+    }
+
+    pub fn if_bound(mut self) -> Self {
+        self.rule.rule_flag |= sys::PFRULE_IFBOUND;
+        self
     }
 
     pub fn source_tracking(mut self, maximum_states: u32) -> Self {
@@ -302,13 +312,18 @@ impl RuleBuilder {
     }
 
     pub fn af_to_ipv4(mut self, source: Ipv4Addr, destination: Ipv6Addr) -> Self {
-        self = self.nat64(source, PoolType::RoundRobin);
+        self = self.nat64(source, PoolType::None);
+        self.rule.nat.tblidx = 0;
+        self.rule.__bindgen_anon_1.rdr.tblidx = 0;
+        set_rule_ipv6(&mut self.rule.dst, destination, 96).unwrap();
         self.redirect_pool = Some(pool_address_ipv6_network(destination, 96));
         self
     }
 
     pub fn af_to_ipv6(mut self, source: Ipv6Addr, destination: Ipv6Addr) -> Self {
-        self = self.nat46(source, PoolType::RoundRobin);
+        self = self.nat46(source, PoolType::None);
+        self.rule.nat.tblidx = 0;
+        self.rule.__bindgen_anon_1.rdr.tblidx = 0;
         self.redirect_pool = Some(pool_address_ipv6_network(destination, 96));
         self
     }
@@ -473,7 +488,7 @@ pub fn pool_address(address: Ipv4Addr) -> PoolAddress {
     let mut result = new_pool_address();
     result.af = libc::AF_INET as u8;
     result.addr.addr.v.a.addr.__bindgen_anon_1.v4.s_addr = u32::from_ne_bytes(address.octets());
-    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX; 4];
+    result.addr.addr.v.a.mask.__bindgen_anon_1.addr32 = [u32::MAX, 0, 0, 0];
     result
 }
 

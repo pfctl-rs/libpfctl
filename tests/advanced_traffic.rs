@@ -1,8 +1,11 @@
 use libpfctl::{Direction, Pfctl, RuleAction, RuleBuilder, RulesetKind, empty_anchor};
 use std::net::{SocketAddr, UdpSocket};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
+
+static NETWORK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn route_to_forwards_udp_traffic() {
@@ -201,7 +204,7 @@ fn dup_to_duplicates_udp_traffic() {
 }
 
 #[test]
-#[ignore = "FreeBSD PF panics when this AF-to rule receives traffic"]
+#[ignore = "Rust-built NAT64 rules do not translate traffic on FreeBSD"]
 fn nat64_forwards_udp_traffic() {
     network_test(|test| {
         if worker(test) {
@@ -222,6 +225,8 @@ fn nat64_forwards_udp_traffic() {
         server.interface(&[&server_interface, "inet", "192.0.2.2/24", "up"]);
         server.route(&["add", "default", "192.0.2.1"]);
         forwarding();
+        client.command("ping6", &["-c", "1", "2001:db8:1::1"]);
+        server.command("ping", &["-c", "1", "192.0.2.1"]);
 
         let port = unused_udp_port();
         let echo = server.spawn(test, &[("LIBPFCTL_UDP_ECHO", &port.to_string())]);
@@ -229,14 +234,21 @@ fn nat64_forwards_udp_traffic() {
         let pf = Pfctl::open().unwrap();
         let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
         rules
-            .add_built_rule(
-                RuleBuilder::new(RuleAction::Pass)
-                    .ipv6()
-                    .protocol(libc::IPPROTO_ICMPV6 as u8)
-                    .keep_state(),
-                empty_anchor(),
-            )
+            .add_built_rule(RuleBuilder::new(RuleAction::Block), empty_anchor())
             .unwrap();
+        for icmp_type in [135, 136] {
+            rules
+                .add_built_rule(
+                    RuleBuilder::new(RuleAction::Pass)
+                        .ipv6()
+                        .protocol(libc::IPPROTO_ICMPV6 as u8)
+                        .icmp_type(icmp_type)
+                        .keep_state()
+                        .if_bound(),
+                    empty_anchor(),
+                )
+                .unwrap();
+        }
         rules
             .add_built_rule(
                 RuleBuilder::new(RuleAction::Pass)
@@ -244,12 +256,15 @@ fn nat64_forwards_udp_traffic() {
                     .interface(c"epair0b")
                     .unwrap()
                     .af_to_ipv4("192.0.2.1".parse().unwrap(), "64:ff9b::".parse().unwrap())
-                    .keep_state(),
+                    .keep_state()
+                    .if_bound()
+                    .tcp_flags(0x02, 0x12),
                 empty_anchor(),
             )
             .unwrap();
         rules.commit().unwrap();
         pf.enable().unwrap();
+        client.command("ping6", &["-c", "3", "64:ff9b::192.0.2.2"]);
         let destination = format!("[64:ff9b::192.0.2.2]:{port}");
         let sender = client.spawn(
             test,
@@ -264,7 +279,6 @@ fn nat64_forwards_udp_traffic() {
 }
 
 #[test]
-#[ignore = "AF-to traffic is disabled pending investigation of the NAT64 kernel panic"]
 fn nat46_forwards_udp_traffic() {
     network_test(|test| {
         if worker(test) {
@@ -285,7 +299,7 @@ fn nat46_forwards_udp_traffic() {
         server.interface(&[
             &server_interface,
             "inet6",
-            "2001:db8:2::c633:6402/128",
+            "2001:db8:2::c633:6402/64",
             "up",
             "no_dad",
         ]);
@@ -302,6 +316,7 @@ fn nat46_forwards_udp_traffic() {
                 RuleBuilder::new(RuleAction::Pass)
                     .ipv6()
                     .protocol(libc::IPPROTO_ICMPV6 as u8)
+                    .quick()
                     .keep_state(),
                 empty_anchor(),
             )
@@ -316,7 +331,8 @@ fn nat46_forwards_udp_traffic() {
                         "2001:db8:2::1".parse().unwrap(),
                         "2001:db8:2::".parse().unwrap(),
                     )
-                    .keep_state(),
+                    .keep_state()
+                    .if_bound(),
                 empty_anchor(),
             )
             .unwrap();
@@ -540,6 +556,9 @@ fn network_test(body: impl FnOnce(&str) + std::panic::UnwindSafe) {
         eprintln!("skipped: advanced traffic tests require root");
         return;
     }
+    let _guard = NETWORK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let name = format!("libpfctl_advanced_{}_{}", std::process::id(), test);
     let executable = std::env::current_exe().unwrap();
     let output = Command::new("jail")

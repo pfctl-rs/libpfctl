@@ -44,6 +44,7 @@ c_enum!(RulesetKind, u32, {
 });
 
 c_enum!(PoolType, u8, {
+    None = sys::PF_POOL_NONE as u8,
     RoundRobin = sys::PF_POOL_ROUNDROBIN as u8,
     Random = sys::PF_POOL_RANDOM as u8,
     SourceHash = sys::PF_POOL_SRCHASH as u8,
