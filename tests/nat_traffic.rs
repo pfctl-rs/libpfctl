@@ -133,8 +133,15 @@ fn run_router_test() {
     assert!(call.evaluations() > 0);
     assert!(call.packets().iter().sum::<u64>() > 0);
     let info = pf.eth_rules_info(empty_anchor()).unwrap();
+    assert!(interface(&[&format!("{epair}b"), "down"]).success());
     let cleared = pf.eth_rule(0, info.ticket, empty_anchor(), true).unwrap();
     assert!(cleared.evaluations() > 0);
+    assert!(cleared.packets().iter().sum::<u64>() > 0);
+    assert!(cleared.bytes().iter().sum::<u64>() > 0);
+    let after = pf.eth_rule(0, info.ticket, empty_anchor(), false).unwrap();
+    assert_eq!(after.evaluations(), 0);
+    assert_eq!(after.packets(), [0, 0]);
+    assert_eq!(after.bytes(), [0, 0]);
     drop(client);
     let _ = Command::new("jail").args(["-r", &child_name]).output();
     let _ = server.wait();

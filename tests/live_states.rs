@@ -1,5 +1,8 @@
 use libpfctl::ffi as sys;
-use libpfctl::{Pfctl, empty_anchor, new_rule, new_state_filter, new_state_kill};
+use libpfctl::{
+    Pfctl, RuleAction, RuleBuilder, RulesetKind, empty_anchor, new_state_filter, new_state_kill,
+};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
@@ -78,17 +81,113 @@ state_test!(kill_live_states, |pf| {
 });
 
 state_test!(selective_state_kill_preserves_other_states, |pf| {
-    with_connection_pair(|port| {
-        assert_eq!(pf.states().unwrap().iter().count(), 4);
+    with_connection_pair(|port, other_port| {
+        let states = pf.states().unwrap();
+        let ids_for_port = |port: u16| {
+            states
+                .iter()
+                .filter(|state| state.key[0].port.contains(&port.to_be()))
+                .map(|state| state.id)
+                .collect::<BTreeSet<_>>()
+        };
+        let killed = ids_for_port(port);
+        let survivors = ids_for_port(other_port);
+        assert_eq!(killed.len(), 2);
+        assert_eq!(survivors.len(), 2);
+        assert!(killed.is_disjoint(&survivors));
         let mut filter = new_state_kill();
         filter.af = libc::AF_INET as u8;
         filter.dst.port[0] = port.to_be();
         filter.dst.port[1] = port.to_be();
         filter.dst.port_op = sys::PF_OP_EQ as u8;
         assert!(pf.kill_states(&filter).unwrap() >= 1);
-        assert!(!pf.states().unwrap().is_empty());
-        assert!(pf.states().unwrap().iter().count() < 4);
+        assert_eq!(
+            pf.states()
+                .unwrap()
+                .iter()
+                .map(|state| state.id)
+                .collect::<BTreeSet<_>>(),
+            survivors
+        );
     });
+});
+
+state_test!(tracked_source_is_visible, |pf| {
+    with_connection(|| {
+        let nodes = pf.source_nodes().unwrap();
+        assert_eq!(nodes.len(), 1);
+        let node = &nodes[0];
+        assert_eq!(node.af, libc::AF_INET as u8);
+        assert_eq!(
+            unsafe { node.addr.__bindgen_anon_1.v4.s_addr }.to_ne_bytes(),
+            [127, 0, 0, 1]
+        );
+        assert!(node.states > 0);
+        let mut visited = Vec::new();
+        pf.for_each_source_node(|node| {
+            visited.push((
+                node.af,
+                unsafe { node.addr.__bindgen_anon_1.v4.s_addr }.to_ne_bytes(),
+            ));
+            0
+        })
+        .unwrap();
+        assert_eq!(visited, [(libc::AF_INET as u8, [127, 0, 0, 1])]);
+    });
+});
+
+state_test!(quick_udp_port_range, |pf| {
+    use std::net::UdpSocket;
+    let mut tx = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    for rule in [
+        RuleBuilder::new(RuleAction::Pass)
+            .quick()
+            .ipv4()
+            .protocol(libc::IPPROTO_UDP as u8)
+            .destination_port_range(18001, 18002),
+        RuleBuilder::new(RuleAction::Block)
+            .ipv4()
+            .protocol(libc::IPPROTO_UDP as u8),
+    ] {
+        tx.add_built_rule(rule, empty_anchor()).unwrap();
+    }
+    tx.commit().unwrap();
+    let ticket = pf
+        .rules_info(empty_anchor(), sys::PF_RULESET_FILTER)
+        .unwrap()
+        .ticket;
+    let blocked = || {
+        pf.rule(1, ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .unwrap()
+            .packets()
+            .iter()
+            .sum::<u64>()
+    };
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    for port in 18000..=18003 {
+        let receiver = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        receiver
+            .set_read_timeout(Some(std::time::Duration::from_millis(500)))
+            .unwrap();
+        let before = blocked();
+        let sent = sender.send_to(b"x", receiver.local_addr().unwrap());
+        let mut buf = [0; 1];
+        if (18001..=18002).contains(&port) {
+            assert_eq!(sent.unwrap(), 1);
+            assert_eq!(receiver.recv(&mut buf).unwrap(), 1);
+            assert_eq!(&buf, b"x");
+            assert_eq!(blocked(), before);
+        } else {
+            if let Err(error) = sent {
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            }
+            assert!(matches!(
+                receiver.recv(&mut buf).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ));
+            assert!(blocked() > before);
+        }
+    }
 });
 
 state_test!(udp_state_filtering, |pf| {
@@ -121,19 +220,15 @@ fn install_stateful_rule(pf: &Pfctl) {
             .unwrap()
             .success()
     );
-    let mut tx = pf
-        .begin_rules(sys::PF_RULESET_FILTER, empty_anchor())
-        .unwrap();
-    let mut rule = new_rule();
-    rule.action = sys::PF_PASS as u8;
-    rule.af = libc::AF_INET as u8;
-    rule.keep_state = sys::PF_STATE_NORMAL as u8;
-    rule.max_src_states = 100;
-    rule.max_src_nodes = 100;
-    rule.max_src_conn = 100;
-    rule.rule_flag = sys::PFRULE_RULESRCTRACK;
-    rule.rtableid = -1;
-    tx.add_rule(&rule, empty_anchor()).unwrap();
+    let mut tx = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    tx.add_built_rule(
+        RuleBuilder::new(RuleAction::Pass)
+            .ipv4()
+            .keep_state()
+            .source_tracking(100),
+        empty_anchor(),
+    )
+    .unwrap();
     tx.commit().unwrap();
     pf.enable().unwrap();
 }
@@ -160,7 +255,7 @@ fn with_connection(check: impl FnOnce()) {
     server.join().unwrap();
 }
 
-fn with_connection_pair(check: impl FnOnce(u16)) {
+fn with_connection_pair(check: impl FnOnce(u16, u16)) {
     let listener1 = TcpListener::bind("127.0.0.1:0").unwrap();
     let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
     let address1 = listener1.local_addr().unwrap();
@@ -175,7 +270,7 @@ fn with_connection_pair(check: impl FnOnce(u16)) {
     });
     let client1 = TcpStream::connect(address1).unwrap();
     let client2 = TcpStream::connect(address2).unwrap();
-    check(address1.port());
+    check(address1.port(), address2.port());
     drop((client1, client2));
     drop((server1.join().unwrap(), server2.join().unwrap()));
 }

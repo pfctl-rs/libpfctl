@@ -292,6 +292,37 @@ device_test!(multi_ruleset_commit, |pf| {
     assert_eq!(pf.eth_rules(empty_anchor()).unwrap().len(), 1);
 });
 
+device_test!(drop_preserves_committed_rulesets, |pf| {
+    for action in [sys::PF_PASS, sys::PF_DROP] {
+        let mut tx = pf
+            .begin_many(&[RulesetKind::Filter, RulesetKind::Ethernet])
+            .unwrap();
+        let mut rule = new_rule();
+        rule.action = action as u8;
+        rule.rtableid = -1;
+        tx.add_rule(RulesetKind::Filter, &rule, empty_anchor())
+            .unwrap();
+        let mut eth = new_eth_rule();
+        eth.action = action as u8;
+        tx.add_eth_rule(&eth, empty_anchor()).unwrap();
+        if action == sys::PF_PASS {
+            tx.commit().unwrap();
+        }
+    }
+    let mut rules = pf.rules(empty_anchor(), sys::PF_RULESET_FILTER).unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        rules.next().unwrap().unwrap().rule.action,
+        sys::PF_PASS as u8
+    );
+    let mut ethernet = pf.eth_rules(empty_anchor()).unwrap();
+    assert_eq!(ethernet.len(), 1);
+    assert_eq!(
+        ethernet.next().unwrap().unwrap().rule.action,
+        sys::PF_PASS as u8
+    );
+});
+
 device_test!(multi_ruleset_rollback, |pf| {
     let mut transaction = pf
         .begin_many(&[RulesetKind::Filter, RulesetKind::Ethernet])
@@ -486,9 +517,25 @@ device_test!(multiple_nat_rules_use_independent_pool_tickets, |pf| {
             .unwrap();
     }
     transaction.commit().unwrap();
-    let nat = pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap().len();
-    let rdr = pf.rules(empty_anchor(), sys::PF_RULESET_RDR).unwrap().len();
-    assert_eq!(nat + rdr, 2);
+    let rules = pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap();
+    assert_eq!(rules.len(), 2);
+    for (number, expected) in [[192, 0, 2, 1], [192, 0, 2, 2]].into_iter().enumerate() {
+        let mut addresses = pf
+            .addresses(
+                rules.ticket(),
+                number as u32,
+                sys::PF_NAT as u8,
+                empty_anchor(),
+                sys::PF_NAT as i32,
+            )
+            .unwrap();
+        assert_eq!(addresses.len(), 1);
+        let entry = addresses.next().unwrap().unwrap();
+        assert_eq!(
+            unsafe { entry.addr.addr.v.a.addr.__bindgen_anon_1.v4.s_addr }.to_ne_bytes(),
+            expected
+        );
+    }
 });
 
 device_test!(anchored_nat_builder_commit, |pf| {

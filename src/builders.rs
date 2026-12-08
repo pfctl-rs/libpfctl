@@ -242,7 +242,7 @@ impl RuleBuilder {
         self.rule.max_src_states = maximum_states;
         self.rule.max_src_nodes = maximum_states;
         self.rule.max_src_conn = maximum_states;
-        self.rule.rule_flag = sys::PFRULE_RULESRCTRACK;
+        self.rule.rule_flag |= sys::PFRULE_SRCTRACK | sys::PFRULE_RULESRCTRACK;
         self
     }
 
