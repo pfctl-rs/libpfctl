@@ -1,6 +1,6 @@
 use crate::{
-    BuiltRule, EthRule, Pfctl, PoolAddress, Result, Rule, RuleBuilder, RulesetKind, check,
-    empty_anchor,
+    BuiltRule, EMPTY_ANCHOR, EthRule, Pfctl, PoolAddress, Result, Rule, RuleBuilder, RulesetKind,
+    check,
 };
 use libpfctl_sys as sys;
 use std::ffi::{CStr, c_void};
@@ -23,7 +23,7 @@ pub struct RuleTransaction<'pf> {
 
 impl Pfctl {
     pub fn begin_many(&self, rulesets: &[RulesetKind]) -> Result<MultiRuleTransaction<'_>> {
-        self.begin_many_on(rulesets, empty_anchor())
+        self.begin_many_on(rulesets, EMPTY_ANCHOR)
     }
 
     pub fn begin_many_on(

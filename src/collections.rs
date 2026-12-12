@@ -66,7 +66,7 @@ pub struct Anchors<'pf> {
 
 impl Pfctl {
     pub fn root_anchors(&self) -> Result<Anchors<'_>> {
-        self.anchors(crate::empty_anchor())
+        self.anchors(crate::EMPTY_ANCHOR)
     }
 
     pub fn anchors(&self, path: &CStr) -> Result<Anchors<'_>> {

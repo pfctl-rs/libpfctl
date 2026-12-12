@@ -301,17 +301,15 @@ impl Pfctl {
     pub fn as_raw_handle(&self) -> *mut sys::pfctl_handle {
         self.handle.as_ptr()
     }
+
+    pub(crate) fn fd(&self) -> RawFd {
+        unsafe { sys::pfctl_fd(self.handle.as_ptr()) }
+    }
 }
 
 impl AsRawFd for Pfctl {
     fn as_raw_fd(&self) -> RawFd {
         self.fd()
-    }
-}
-
-impl Pfctl {
-    pub(crate) fn fd(&self) -> RawFd {
-        unsafe { sys::pfctl_fd(self.handle.as_ptr()) }
     }
 }
 
@@ -476,6 +474,4 @@ pub(crate) fn check(result: i32) -> Result<()> {
     }
 }
 
-pub fn empty_anchor() -> &'static CStr {
-    c""
-}
+pub const EMPTY_ANCHOR: &CStr = c"";

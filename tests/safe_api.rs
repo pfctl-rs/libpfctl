@@ -1,6 +1,6 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Limit, Pfctl, Syncookies, SyncookiesMode, Timeout, empty_anchor, negate_table_address,
+    EMPTY_ANCHOR, Limit, Pfctl, Syncookies, SyncookiesMode, Timeout, negate_table_address,
     new_natlook_key, new_state_filter, new_state_kill, new_table, new_table_address,
     table_address_ipv4, table_address_ipv4_network, table_address_ipv6, table_address_ipv6_network,
 };
@@ -97,12 +97,10 @@ device_test!(syncookies_round_trip, |pf| {
 });
 
 device_test!(empty_filter_rules, |pf| {
-    pf.clear_rules(empty_anchor()).unwrap();
-    let info = pf
-        .rules_info(empty_anchor(), sys::PF_RULESET_FILTER)
-        .unwrap();
+    pf.clear_rules(EMPTY_ANCHOR).unwrap();
+    let info = pf.rules_info(EMPTY_ANCHOR, sys::PF_RULESET_FILTER).unwrap();
     assert_eq!(info.count, 0);
-    let rules = pf.rules(empty_anchor(), sys::PF_RULESET_FILTER).unwrap();
+    let rules = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER).unwrap();
     assert_eq!(rules.ticket(), info.ticket);
     assert_eq!(rules.len(), 0);
     assert_eq!(rules.size_hint(), (0, Some(0)));
@@ -110,29 +108,29 @@ device_test!(empty_filter_rules, |pf| {
 });
 
 device_test!(empty_ethernet_rules, |pf| {
-    pf.clear_eth_rules(empty_anchor()).unwrap();
-    assert_eq!(pf.eth_ruleset_count(empty_anchor()).unwrap(), 0);
-    assert_eq!(pf.eth_rules_info(empty_anchor()).unwrap().count, 0);
-    let rules = pf.eth_rules(empty_anchor()).unwrap();
+    pf.clear_eth_rules(EMPTY_ANCHOR).unwrap();
+    assert_eq!(pf.eth_ruleset_count(EMPTY_ANCHOR).unwrap(), 0);
+    assert_eq!(pf.eth_rules_info(EMPTY_ANCHOR).unwrap().count, 0);
+    let rules = pf.eth_rules(EMPTY_ANCHOR).unwrap();
     let _ticket = rules.ticket();
     assert_eq!(rules.len(), 0);
     assert_eq!(rules.count(), 0);
 });
 
 device_test!(empty_anchors, |pf| {
-    pf.clear_rules(empty_anchor()).unwrap();
-    assert_eq!(pf.ruleset_count(empty_anchor()).unwrap(), 0);
+    pf.clear_rules(EMPTY_ANCHOR).unwrap();
+    assert_eq!(pf.ruleset_count(EMPTY_ANCHOR).unwrap(), 0);
     let anchors = pf.root_anchors().unwrap();
     assert_eq!(anchors.len(), 0);
     assert_eq!(anchors.size_hint(), (0, Some(0)));
     assert_eq!(anchors.count(), 0);
-    assert_eq!(pf.anchors(empty_anchor()).unwrap().count(), 0);
+    assert_eq!(pf.anchors(EMPTY_ANCHOR).unwrap().count(), 0);
 });
 
 device_test!(clear_nat, |pf| {
-    pf.clear_nat(empty_anchor()).unwrap();
+    pf.clear_nat(EMPTY_ANCHOR).unwrap();
     assert_eq!(
-        pf.rules_info(empty_anchor(), sys::PF_RULESET_NAT)
+        pf.rules_info(EMPTY_ANCHOR, sys::PF_RULESET_NAT)
             .unwrap()
             .count,
         0
@@ -178,12 +176,12 @@ device_test!(keep_counters, |pf| {
 });
 
 device_test!(status_interface, |pf| {
-    pf.set_status_interface(empty_anchor()).unwrap();
-    assert_eq!(pf.status().unwrap().interface_name(), empty_anchor());
+    pf.set_status_interface(EMPTY_ANCHOR).unwrap();
+    assert_eq!(pf.status().unwrap().interface_name(), EMPTY_ANCHOR);
 });
 
 device_test!(create_and_query_table, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     assert_eq!(pf.add_table(&mut table, 0).unwrap(), 1);
     let stats = pf.table_stats(&table).unwrap();
     assert_eq!(stats.len(), 1);
@@ -191,7 +189,7 @@ device_test!(create_and_query_table, |pf| {
 });
 
 device_test!(table_stats_callback, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut seen = 0;
     pf.for_each_table_stats(&table, |_| {
@@ -203,7 +201,7 @@ device_test!(table_stats_callback, |pf| {
 });
 
 device_test!(table_callback_panic_is_propagated, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = pf.for_each_table_stats(&table, |_| panic!("callback panic"));
@@ -212,7 +210,7 @@ device_test!(table_callback_panic_is_propagated, |pf| {
 });
 
 device_test!(table_callback_nonzero_return_is_ignored_by_c, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut calls = 0;
     pf.for_each_table_stats(&table, |_| {
@@ -224,7 +222,7 @@ device_test!(table_callback_nonzero_return_is_ignored_by_c, |pf| {
 });
 
 device_test!(add_get_and_clear_table_addresses, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses = vec![ipv4_address()];
     assert_eq!(
@@ -240,7 +238,7 @@ device_test!(add_get_and_clear_table_addresses, |pf| {
 
 device_test!(table_persist_and_counter_flags, |pf| {
     let flags = sys::PFR_TFLAG_PERSIST | sys::PFR_TFLAG_COUNTERS;
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), flags).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, flags).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let stats = pf.table_stats(&table).unwrap();
     assert_eq!(stats.len(), 1);
@@ -248,7 +246,7 @@ device_test!(table_persist_and_counter_flags, |pf| {
 });
 
 device_test!(ipv6_and_duplicate_table_addresses, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut address = new_table_address();
     address.pfra_af = libc::AF_INET6 as u8;
@@ -277,7 +275,7 @@ device_test!(ipv6_and_duplicate_table_addresses, |pf| {
 });
 
 device_test!(ipv4_network_table, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut address = ipv4_address();
     address.pfra_u._pfra_ip4addr.s_addr = u32::from_ne_bytes([192, 0, 2, 0]);
@@ -296,7 +294,7 @@ device_test!(ipv4_network_table, |pf| {
 device_test!(typed_table_addresses_and_negation, |pf| {
     assert!(table_address_ipv4_network(Ipv4Addr::LOCALHOST, 33).is_err());
     assert!(table_address_ipv6_network(Ipv6Addr::LOCALHOST, 129).is_err());
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses = vec![
         table_address_ipv4_network(Ipv4Addr::new(192, 0, 2, 0), 24).unwrap(),
@@ -322,7 +320,7 @@ fn counter_table_accepts_host_addresses() {
         return;
     }
     let pf = Pfctl::open().unwrap();
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), sys::PFR_TFLAG_COUNTERS).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, sys::PFR_TFLAG_COUNTERS).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses = vec![table_address_ipv4(Ipv4Addr::new(192, 0, 2, 1))];
     assert_eq!(
@@ -333,7 +331,7 @@ fn counter_table_accepts_host_addresses() {
 }
 
 device_test!(mixed_family_atomic_table_replacement, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut ipv6 = new_table_address();
     ipv6.pfra_af = libc::AF_INET6 as u8;
@@ -354,7 +352,7 @@ device_test!(mixed_family_atomic_table_replacement, |pf| {
 });
 
 device_test!(table_address_capacity_error, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses = vec![ipv4_address()];
     pf.table_add_addresses(&mut table, &mut addresses, 0)
@@ -367,7 +365,7 @@ device_test!(table_address_capacity_error, |pf| {
 });
 
 device_test!(replace_and_delete_table_addresses, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses = vec![ipv4_address()];
     let changes = pf
@@ -384,21 +382,21 @@ device_test!(replace_and_delete_table_addresses, |pf| {
 });
 
 device_test!(clear_table_statistics, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     assert_eq!(pf.clear_table_stats(&table, 0).unwrap(), 1);
 });
 
 device_test!(clear_tables, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
-    let mut filter = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut filter = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     assert_eq!(pf.clear_tables(&mut filter, 0).unwrap(), 1);
 });
 
 device_test!(address_pool_query_requires_active_ruleset, |pf| {
     let ticket = pf.begin_addresses().unwrap();
-    assert!(pf.address_count(ticket, 0, 0, empty_anchor(), 0).is_err());
+    assert!(pf.address_count(ticket, 0, 0, EMPTY_ANCHOR, 0).is_err());
 });
 
 fn ipv4_address() -> libpfctl::TableAddress {
@@ -410,7 +408,7 @@ fn ipv4_address() -> libpfctl::TableAddress {
 }
 
 device_test!(table_address_iteration_grows_buffer, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut addresses: Vec<_> = (0..130)
         .map(|index| {
@@ -432,7 +430,7 @@ device_test!(table_address_iteration_grows_buffer, |pf| {
 });
 
 device_test!(missing_and_duplicate_table_errors, |pf| {
-    let mut table = new_table(c"rust_safe_api", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"rust_safe_api", EMPTY_ANCHOR, 0).unwrap();
     assert!(pf.table_stats(&table).unwrap().is_empty());
     assert_eq!(pf.delete_table(&mut table, 0).unwrap(), 0);
     pf.add_table(&mut table, 0).unwrap();
@@ -440,10 +438,7 @@ device_test!(missing_and_duplicate_table_errors, |pf| {
 });
 
 device_test!(invalid_rule_queries, |pf| {
-    assert!(
-        pf.rule(0, 0, empty_anchor(), sys::PF_RULESET_FILTER)
-            .is_err()
-    );
+    assert!(pf.rule(0, 0, EMPTY_ANCHOR, sys::PF_RULESET_FILTER).is_err());
     assert!(pf.ruleset(c"missing", 0).is_err());
 });
 

@@ -1,5 +1,5 @@
 use libpfctl::{
-    EthRuleCall, RuleCall, empty_anchor, new_eth_rule, new_natlook_key, new_pool_address, new_rule,
+    EMPTY_ANCHOR, EthRuleCall, RuleCall, new_eth_rule, new_natlook_key, new_pool_address, new_rule,
     new_state_filter, new_state_kill, new_table, new_table_address,
 };
 use std::ffi::CString;
@@ -36,13 +36,13 @@ fn table_constructor_sets_name_anchor_and_flags() {
         &[99, 108, 105, 101, 110, 116, 115, 0]
     );
     assert_eq!(&table.pfrt_anchor[..7], &[110, 101, 115, 116, 101, 100, 0]);
-    assert_eq!(empty_anchor().to_bytes(), b"");
+    assert_eq!(EMPTY_ANCHOR.to_bytes(), b"");
 }
 
 #[test]
 fn table_constructor_rejects_overlong_strings() {
     let name = CString::new(vec![b'x'; libpfctl::ffi::PF_TABLE_NAME_SIZE as usize]).unwrap();
-    let error = new_table(&name, empty_anchor(), 0).unwrap_err();
+    let error = new_table(&name, EMPTY_ANCHOR, 0).unwrap_err();
     assert!(error.to_string().contains("table name exceeds"));
 
     let anchor = CString::new(vec![b'x'; libpfctl::ffi::MAXPATHLEN as usize]).unwrap();

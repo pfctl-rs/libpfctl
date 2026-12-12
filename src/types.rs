@@ -6,7 +6,7 @@ macro_rules! c_enum {
     ($name:ident, $raw:ty, {$($variant:ident = $value:expr),+ $(,)?}) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         #[repr($raw)]
-        pub enum $name {$($variant = $value),+}
+        pub enum $name {$($variant = $value as $raw),+}
 
         impl TryFrom<$raw> for $name {
             type Error = Error;
@@ -21,18 +21,18 @@ macro_rules! c_enum {
 }
 
 c_enum!(RuleAction, u8, {
-    Pass = sys::PF_PASS as u8,
-    Block = sys::PF_DROP as u8,
-    Nat = sys::PF_NAT as u8,
-    Rdr = sys::PF_RDR as u8,
-    Binat = sys::PF_BINAT as u8,
-    Match = sys::PF_MATCH as u8,
+    Pass = sys::PF_PASS,
+    Block = sys::PF_DROP,
+    Nat = sys::PF_NAT,
+    Rdr = sys::PF_RDR,
+    Binat = sys::PF_BINAT,
+    Match = sys::PF_MATCH,
 });
 
 c_enum!(Direction, u8, {
-    InOut = sys::PF_INOUT as u8,
-    In = sys::PF_IN as u8,
-    Out = sys::PF_OUT as u8,
+    InOut = sys::PF_INOUT,
+    In = sys::PF_IN,
+    Out = sys::PF_OUT,
 });
 
 c_enum!(RulesetKind, u32, {
@@ -44,18 +44,18 @@ c_enum!(RulesetKind, u32, {
 });
 
 c_enum!(PoolType, u8, {
-    None = sys::PF_POOL_NONE as u8,
-    RoundRobin = sys::PF_POOL_ROUNDROBIN as u8,
-    Random = sys::PF_POOL_RANDOM as u8,
-    SourceHash = sys::PF_POOL_SRCHASH as u8,
-    Bitmask = sys::PF_POOL_BITMASK as u8,
+    None = sys::PF_POOL_NONE,
+    RoundRobin = sys::PF_POOL_ROUNDROBIN,
+    Random = sys::PF_POOL_RANDOM,
+    SourceHash = sys::PF_POOL_SRCHASH,
+    Bitmask = sys::PF_POOL_BITMASK,
 });
 
 c_enum!(StateMode, u8, {
     None = 0,
-    Normal = sys::PF_STATE_NORMAL as u8,
-    Modulate = sys::PF_STATE_MODULATE as u8,
-    Synproxy = sys::PF_STATE_SYNPROXY as u8,
+    Normal = sys::PF_STATE_NORMAL,
+    Modulate = sys::PF_STATE_MODULATE,
+    Synproxy = sys::PF_STATE_SYNPROXY,
 });
 
 c_enum!(Timeout, u32, {
@@ -87,12 +87,12 @@ c_enum!(Timeout, u32, {
 });
 
 c_enum!(Limit, i32, {
-    States = sys::PF_LIMIT_STATES as i32,
-    SourceNodes = sys::PF_LIMIT_SRC_NODES as i32,
-    Fragments = sys::PF_LIMIT_FRAGS as i32,
-    TableEntries = sys::PF_LIMIT_TABLE_ENTRIES as i32,
-    Anchors = sys::PF_LIMIT_ANCHORS as i32,
-    EthernetAnchors = sys::PF_LIMIT_ETH_ANCHORS as i32,
+    States = sys::PF_LIMIT_STATES,
+    SourceNodes = sys::PF_LIMIT_SRC_NODES,
+    Fragments = sys::PF_LIMIT_FRAGS,
+    TableEntries = sys::PF_LIMIT_TABLE_ENTRIES,
+    Anchors = sys::PF_LIMIT_ANCHORS,
+    EthernetAnchors = sys::PF_LIMIT_ETH_ANCHORS,
 });
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

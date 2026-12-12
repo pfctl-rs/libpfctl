@@ -1,6 +1,6 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Pfctl, RuleAction, RuleBuilder, RulesetKind, empty_anchor, new_state_filter, new_state_kill,
+    EMPTY_ANCHOR, Pfctl, RuleAction, RuleBuilder, RulesetKind, new_state_filter, new_state_kill,
 };
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -52,19 +52,17 @@ state_test!(live_state_iteration_and_filtering, |pf| {
         })
         .unwrap();
         assert!(calls >= 2);
-        let info = pf
-            .rules_info(empty_anchor(), sys::PF_RULESET_FILTER)
-            .unwrap();
+        let info = pf.rules_info(EMPTY_ANCHOR, sys::PF_RULESET_FILTER).unwrap();
         let call = pf
-            .rule(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .rule(0, info.ticket, EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap();
         assert!(call.evaluations() > 0);
         assert!(call.packets().iter().sum::<u64>() > 0);
         assert!(call.bytes().iter().sum::<u64>() > 0);
-        pf.clear_rule_counters(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.clear_rule_counters(0, info.ticket, EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap();
         let cleared = pf
-            .rule(0, info.ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+            .rule(0, info.ticket, EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap();
         assert_eq!(cleared.evaluations(), 0);
         assert_eq!(cleared.packets(), [0, 0]);
@@ -138,7 +136,7 @@ state_test!(tracked_source_is_visible, |pf| {
 
 state_test!(quick_udp_port_range, |pf| {
     use std::net::UdpSocket;
-    let mut tx = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut tx = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     for rule in [
         RuleBuilder::new(RuleAction::Pass)
             .quick()
@@ -149,15 +147,15 @@ state_test!(quick_udp_port_range, |pf| {
             .ipv4()
             .protocol(libc::IPPROTO_UDP as u8),
     ] {
-        tx.add_built_rule(rule, empty_anchor()).unwrap();
+        tx.add_built_rule(rule, EMPTY_ANCHOR).unwrap();
     }
     tx.commit().unwrap();
     let ticket = pf
-        .rules_info(empty_anchor(), sys::PF_RULESET_FILTER)
+        .rules_info(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
         .unwrap()
         .ticket;
     let blocked = || {
-        pf.rule(1, ticket, empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rule(1, ticket, EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .packets()
             .iter()
@@ -220,13 +218,13 @@ fn install_stateful_rule(pf: &Pfctl) {
             .unwrap()
             .success()
     );
-    let mut tx = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut tx = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     tx.add_built_rule(
         RuleBuilder::new(RuleAction::Pass)
             .ipv4()
             .keep_state()
             .source_tracking(100),
-        empty_anchor(),
+        EMPTY_ANCHOR,
     )
     .unwrap();
     tx.commit().unwrap();

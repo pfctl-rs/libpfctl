@@ -1,4 +1,4 @@
-use libpfctl::{Direction, Pfctl, RuleAction, RuleBuilder, RulesetKind, empty_anchor};
+use libpfctl::{Direction, EMPTY_ANCHOR, Pfctl, RuleAction, RuleBuilder, RulesetKind};
 use std::net::{SocketAddr, UdpSocket};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
@@ -41,13 +41,13 @@ fn route_to_forwards_udp_traffic() {
         let echo = server.spawn(test, &[("LIBPFCTL_UDP_ECHO", &port.to_string())]);
         thread::sleep(Duration::from_millis(100));
         let pf = Pfctl::open().unwrap();
-        let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut rules = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         rules
             .add_built_rule(
                 RuleBuilder::new(RuleAction::Pass)
                     .direction(Direction::In)
                     .keep_state(),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules
@@ -57,7 +57,7 @@ fn route_to_forwards_udp_traffic() {
                     .unwrap()
                     .destination_ipv4("203.0.113.2".parse().unwrap())
                     .keep_state(),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules.commit().unwrap();
@@ -107,7 +107,7 @@ fn reply_to_returns_udp_traffic() {
             echo.send_to(&buffer[..length], peer).unwrap();
         });
         let pf = Pfctl::open().unwrap();
-        let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut rules = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         rules
             .add_built_rule(
                 RuleBuilder::new(RuleAction::Pass)
@@ -116,7 +116,7 @@ fn reply_to_returns_udp_traffic() {
                     .protocol(libc::IPPROTO_UDP as u8)
                     .destination_port(port)
                     .keep_state(),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules.commit().unwrap();
@@ -169,11 +169,11 @@ fn dup_to_duplicates_udp_traffic() {
         let duplicated = duplicate.spawn(test, &[("LIBPFCTL_UDP_ECHO", &port.to_string())]);
         thread::sleep(Duration::from_millis(100));
         let pf = Pfctl::open().unwrap();
-        let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut rules = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         rules
             .add_built_rule(
                 RuleBuilder::new(RuleAction::Pass).direction(Direction::In),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules
@@ -184,7 +184,7 @@ fn dup_to_duplicates_udp_traffic() {
                     .interface(c"epair1b")
                     .unwrap()
                     .destination_ipv4("198.51.100.2".parse().unwrap()),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules.commit().unwrap();
@@ -231,9 +231,9 @@ fn nat64_forwards_udp_traffic() {
         let echo = server.spawn(test, &[("LIBPFCTL_UDP_ECHO", &port.to_string())]);
         thread::sleep(Duration::from_millis(100));
         let pf = Pfctl::open().unwrap();
-        let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut rules = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         rules
-            .add_built_rule(RuleBuilder::new(RuleAction::Block), empty_anchor())
+            .add_built_rule(RuleBuilder::new(RuleAction::Block), EMPTY_ANCHOR)
             .unwrap();
         for icmp_type in [135, 136] {
             rules
@@ -244,7 +244,7 @@ fn nat64_forwards_udp_traffic() {
                         .icmp_type(icmp_type)
                         .keep_state()
                         .if_bound(),
-                    empty_anchor(),
+                    EMPTY_ANCHOR,
                 )
                 .unwrap();
         }
@@ -258,7 +258,7 @@ fn nat64_forwards_udp_traffic() {
                     .keep_state()
                     .if_bound()
                     .tcp_flags(0x02, 0x12),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules.commit().unwrap();
@@ -309,7 +309,7 @@ fn nat46_forwards_udp_traffic() {
         let echo = server.spawn(test, &[("LIBPFCTL_UDP_ECHO6", &port.to_string())]);
         thread::sleep(Duration::from_millis(100));
         let pf = Pfctl::open().unwrap();
-        let mut rules = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut rules = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         rules
             .add_built_rule(
                 RuleBuilder::new(RuleAction::Pass)
@@ -317,7 +317,7 @@ fn nat46_forwards_udp_traffic() {
                     .protocol(libc::IPPROTO_ICMPV6 as u8)
                     .quick()
                     .keep_state(),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules
@@ -332,7 +332,7 @@ fn nat46_forwards_udp_traffic() {
                     )
                     .keep_state()
                     .if_bound(),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
         rules.commit().unwrap();

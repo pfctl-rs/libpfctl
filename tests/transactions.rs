@@ -1,6 +1,6 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Direction, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind, empty_anchor, new_eth_rule,
+    Direction, EMPTY_ANCHOR, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind, new_eth_rule,
     new_pool_address, new_rule,
 };
 use std::process::Command;
@@ -25,22 +25,22 @@ macro_rules! device_test {
 
 device_test!(filter_rule_commit_and_iteration, |pf| {
     let mut transaction = pf
-        .begin_rules(sys::PF_RULESET_FILTER, empty_anchor())
+        .begin_rules(sys::PF_RULESET_FILTER, EMPTY_ANCHOR)
         .unwrap();
     assert_ne!(transaction.ticket(), 0);
     let mut rule = new_rule();
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
     rule.ridentifier = 12345;
-    transaction.add_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
-    let mut rules = pf.rules(empty_anchor(), sys::PF_RULESET_FILTER).unwrap();
+    let mut rules = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules.size_hint(), (1, Some(1)));
     let call = rules.next().unwrap().unwrap();
     assert_eq!(call.rule.action, sys::PF_PASS as u8);
     assert_eq!(call.rule.ridentifier, 12345);
-    assert_eq!(call.anchor_call.as_c_str(), empty_anchor());
+    assert_eq!(call.anchor_call.as_c_str(), EMPTY_ANCHOR);
     assert_eq!(rules.len(), 0);
     assert!(rules.next().is_none());
     assert!(rules.next().is_none());
@@ -48,15 +48,15 @@ device_test!(filter_rule_commit_and_iteration, |pf| {
 
 device_test!(filter_rule_rollback, |pf| {
     let mut transaction = pf
-        .begin_rules(sys::PF_RULESET_FILTER, empty_anchor())
+        .begin_rules(sys::PF_RULESET_FILTER, EMPTY_ANCHOR)
         .unwrap();
     let mut rule = new_rule();
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
-    transaction.add_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.rollback().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         0
@@ -66,15 +66,15 @@ device_test!(filter_rule_rollback, |pf| {
 device_test!(uncommitted_rule_rolls_back_on_drop, |pf| {
     {
         let mut transaction = pf
-            .begin_rules(sys::PF_RULESET_FILTER, empty_anchor())
+            .begin_rules(sys::PF_RULESET_FILTER, EMPTY_ANCHOR)
             .unwrap();
         let mut rule = new_rule();
         rule.action = sys::PF_PASS as u8;
         rule.rtableid = -1;
-        transaction.add_rule(&rule, empty_anchor()).unwrap();
+        transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     }
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         0
@@ -82,7 +82,7 @@ device_test!(uncommitted_rule_rolls_back_on_drop, |pf| {
 });
 
 device_test!(nat_pool_address_add_and_rollback, |pf| {
-    let transaction = pf.begin_rules(sys::PF_RULESET_NAT, empty_anchor()).unwrap();
+    let transaction = pf.begin_rules(sys::PF_RULESET_NAT, EMPTY_ANCHOR).unwrap();
     let mut address = new_pool_address();
     address.af = libc::AF_INET as u8;
     address.action = sys::PF_CHANGE_ADD_TAIL;
@@ -95,7 +95,7 @@ device_test!(nat_pool_address_add_and_rollback, |pf| {
             transaction.pool_ticket(),
             0,
             sys::PF_NAT as u8,
-            empty_anchor(),
+            EMPTY_ANCHOR,
             sys::PF_NAT as i32,
         )
         .is_err()
@@ -105,14 +105,14 @@ device_test!(nat_pool_address_add_and_rollback, |pf| {
 
 device_test!(ethernet_rule_add_and_get, |pf| {
     let mut transaction = pf
-        .begin_rules(sys::PF_RULESET_MAX + 2, empty_anchor())
+        .begin_rules(sys::PF_RULESET_MAX + 2, EMPTY_ANCHOR)
         .unwrap();
     let mut rule = new_eth_rule();
     rule.action = sys::PF_PASS as u8;
     rule.direction = sys::PF_INOUT as u8;
-    transaction.add_eth_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_eth_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
-    let mut rules = pf.eth_rules(empty_anchor()).unwrap();
+    let mut rules = pf.eth_rules(EMPTY_ANCHOR).unwrap();
     assert_eq!(rules.len(), 1);
     let call = rules.next().unwrap().unwrap();
     assert_eq!(call.rule.action, sys::PF_PASS as u8);
@@ -126,13 +126,13 @@ device_test!(anchor_rule_and_child_iteration, |pf| {
     let mut rule = new_rule();
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
-    transaction.add_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
     let mut anchors = pf.root_anchors().unwrap();
     assert_eq!(anchors.len(), 1);
     let anchor = anchors.next().unwrap().unwrap();
     assert_eq!(anchor.name(), c"rust_anchor");
-    assert_eq!(anchor.path(), empty_anchor());
+    assert_eq!(anchor.path(), EMPTY_ANCHOR);
     assert!(format!("{anchor:?}").contains("rust_anchor"));
     assert_eq!(anchor.children(pf).unwrap().len(), 0);
     assert_eq!(anchor.rules(pf, sys::PF_RULESET_FILTER).unwrap().len(), 1);
@@ -140,18 +140,18 @@ device_test!(anchor_rule_and_child_iteration, |pf| {
 });
 
 device_test!(safe_builder_filter_rule, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     transaction
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass)
                 .direction(Direction::InOut)
                 .identifier(777),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
     let call = pf
-        .rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        .rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
         .unwrap()
         .next()
         .unwrap()
@@ -162,7 +162,7 @@ device_test!(safe_builder_filter_rule, |pf| {
 });
 
 device_test!(safe_nat_builder_with_pool, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Nat, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Nat, EMPTY_ANCHOR).unwrap();
     transaction
         .add_built_rule(
             RuleBuilder::new(RuleAction::Nat)
@@ -170,17 +170,17 @@ device_test!(safe_nat_builder_with_pool, |pf| {
                 .interface(c"lo0")
                 .unwrap()
                 .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
-    let nat = pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap().len();
-    let rdr = pf.rules(empty_anchor(), sys::PF_RULESET_RDR).unwrap().len();
+    let nat = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_NAT).unwrap().len();
+    let rdr = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_RDR).unwrap().len();
     assert_eq!(nat + rdr, 1);
 });
 
 device_test!(safe_rdr_builder_with_pool, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Rdr, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Rdr, EMPTY_ANCHOR).unwrap();
     transaction
         .add_built_rule(
             RuleBuilder::new(RuleAction::Rdr)
@@ -188,14 +188,14 @@ device_test!(safe_rdr_builder_with_pool, |pf| {
                 .interface(c"lo0")
                 .unwrap()
                 .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
 });
 
 device_test!(safe_af_to_builder_with_pool, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     transaction
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass)
@@ -204,12 +204,12 @@ device_test!(safe_af_to_builder_with_pool, |pf| {
                 .unwrap()
                 .af_to_ipv4("192.0.2.1".parse().unwrap(), "64:ff9b::".parse().unwrap())
                 .keep_state(),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         1
@@ -217,16 +217,16 @@ device_test!(safe_af_to_builder_with_pool, |pf| {
 });
 
 device_test!(safe_route_to_builder_with_pool, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     transaction
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass).route_to("192.0.2.1".parse().unwrap()),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         1
@@ -240,7 +240,7 @@ device_test!(nested_anchor_queries, |pf| {
     let mut rule = new_rule();
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
-    transaction.add_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
     let parent = pf.root_anchors().unwrap().next().unwrap().unwrap();
     assert_eq!(parent.name(), c"parent");
@@ -254,12 +254,12 @@ device_test!(nested_anchor_queries, |pf| {
 
 device_test!(invalid_rule_leaves_empty_ruleset, |pf| {
     {
-        let mut transaction = pf.begin(RulesetKind::Nat, empty_anchor()).unwrap();
+        let mut transaction = pf.begin(RulesetKind::Nat, EMPTY_ANCHOR).unwrap();
         let rule = new_rule();
-        assert!(transaction.add_rule(&rule, empty_anchor()).is_err());
+        assert!(transaction.add_rule(&rule, EMPTY_ANCHOR).is_err());
     }
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap().len(),
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_NAT).unwrap().len(),
         0
     );
 });
@@ -272,24 +272,24 @@ device_test!(multi_ruleset_commit, |pf| {
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
     transaction
-        .add_rule(RulesetKind::Filter, &rule, empty_anchor())
+        .add_rule(RulesetKind::Filter, &rule, EMPTY_ANCHOR)
         .unwrap();
     assert!(
         transaction
-            .add_rule(RulesetKind::Nat, &rule, empty_anchor())
+            .add_rule(RulesetKind::Nat, &rule, EMPTY_ANCHOR)
             .is_err()
     );
     let mut eth_rule = new_eth_rule();
     eth_rule.action = sys::PF_PASS as u8;
-    transaction.add_eth_rule(&eth_rule, empty_anchor()).unwrap();
+    transaction.add_eth_rule(&eth_rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         1
     );
-    assert_eq!(pf.eth_rules(empty_anchor()).unwrap().len(), 1);
+    assert_eq!(pf.eth_rules(EMPTY_ANCHOR).unwrap().len(), 1);
 });
 
 device_test!(drop_preserves_committed_rulesets, |pf| {
@@ -300,22 +300,22 @@ device_test!(drop_preserves_committed_rulesets, |pf| {
         let mut rule = new_rule();
         rule.action = action as u8;
         rule.rtableid = -1;
-        tx.add_rule(RulesetKind::Filter, &rule, empty_anchor())
+        tx.add_rule(RulesetKind::Filter, &rule, EMPTY_ANCHOR)
             .unwrap();
         let mut eth = new_eth_rule();
         eth.action = action as u8;
-        tx.add_eth_rule(&eth, empty_anchor()).unwrap();
+        tx.add_eth_rule(&eth, EMPTY_ANCHOR).unwrap();
         if action == sys::PF_PASS {
             tx.commit().unwrap();
         }
     }
-    let mut rules = pf.rules(empty_anchor(), sys::PF_RULESET_FILTER).unwrap();
+    let mut rules = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(
         rules.next().unwrap().unwrap().rule.action,
         sys::PF_PASS as u8
     );
-    let mut ethernet = pf.eth_rules(empty_anchor()).unwrap();
+    let mut ethernet = pf.eth_rules(EMPTY_ANCHOR).unwrap();
     assert_eq!(ethernet.len(), 1);
     assert_eq!(
         ethernet.next().unwrap().unwrap().rule.action,
@@ -331,11 +331,11 @@ device_test!(multi_ruleset_rollback, |pf| {
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
     transaction
-        .add_rule(RulesetKind::Filter, &rule, empty_anchor())
+        .add_rule(RulesetKind::Filter, &rule, EMPTY_ANCHOR)
         .unwrap();
     transaction.rollback().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         0
@@ -349,7 +349,7 @@ device_test!(deeply_nested_anchor_queries, |pf| {
     let mut rule = new_rule();
     rule.action = sys::PF_PASS as u8;
     rule.rtableid = -1;
-    transaction.add_rule(&rule, empty_anchor()).unwrap();
+    transaction.add_rule(&rule, EMPTY_ANCHOR).unwrap();
     transaction.commit().unwrap();
     let parent = pf.root_anchors().unwrap().next().unwrap().unwrap();
     let child = parent.children(pf).unwrap().next().unwrap().unwrap();
@@ -364,27 +364,27 @@ device_test!(deeply_nested_anchor_queries, |pf| {
 
 device_test!(repeated_commit_and_rollback_cleanup, |pf| {
     for _ in 0..20 {
-        let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut transaction = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         transaction
-            .add_built_rule(RuleBuilder::new(RuleAction::Pass), empty_anchor())
+            .add_built_rule(RuleBuilder::new(RuleAction::Pass), EMPTY_ANCHOR)
             .unwrap();
         transaction.commit().unwrap();
         assert_eq!(
-            pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+            pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
                 .unwrap()
                 .len(),
             1
         );
     }
-    pf.clear_rules(empty_anchor()).unwrap();
+    pf.clear_rules(EMPTY_ANCHOR).unwrap();
     for _ in 0..20 {
-        let mut transaction = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+        let mut transaction = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
         transaction
-            .add_built_rule(RuleBuilder::new(RuleAction::Pass), empty_anchor())
+            .add_built_rule(RuleBuilder::new(RuleAction::Pass), EMPTY_ANCHOR)
             .unwrap();
         transaction.rollback().unwrap();
         assert_eq!(
-            pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+            pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
                 .unwrap()
                 .len(),
             0
@@ -398,25 +398,23 @@ device_test!(empty_multi_ruleset_transaction_is_rejected, |pf| {
 
 device_test!(concurrent_transaction_isolation, |pf| {
     let second_pf = Pfctl::open().unwrap();
-    let mut first = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
-    let second = second_pf
-        .begin(RulesetKind::Filter, empty_anchor())
-        .unwrap();
+    let mut first = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
+    let second = second_pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     assert!(
         first
-            .add_built_rule(RuleBuilder::new(RuleAction::Pass), empty_anchor())
+            .add_built_rule(RuleBuilder::new(RuleAction::Pass), EMPTY_ANCHOR)
             .is_err()
     );
     second.commit().unwrap();
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         0
     );
     assert!(first.commit().is_err());
     assert_eq!(
-        pf.rules(empty_anchor(), sys::PF_RULESET_FILTER)
+        pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_FILTER)
             .unwrap()
             .len(),
         0
@@ -472,7 +470,7 @@ device_test!(anchored_multi_ruleset_builder_commit, |pf| {
                 .interface(c"lo0")
                 .unwrap()
                 .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction
@@ -483,14 +481,14 @@ device_test!(anchored_multi_ruleset_builder_commit, |pf| {
                 .interface(c"lo0")
                 .unwrap()
                 .translation("192.0.2.2".parse().unwrap(), PoolType::RoundRobin),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction
         .add_built_rule(
             RulesetKind::Filter,
             RuleBuilder::new(RuleAction::Pass).quick(),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();
@@ -503,7 +501,7 @@ device_test!(anchored_multi_ruleset_builder_commit, |pf| {
 });
 
 device_test!(multiple_nat_rules_use_independent_pool_tickets, |pf| {
-    let mut transaction = pf.begin(RulesetKind::Nat, empty_anchor()).unwrap();
+    let mut transaction = pf.begin(RulesetKind::Nat, EMPTY_ANCHOR).unwrap();
     for address in ["192.0.2.1", "192.0.2.2"] {
         transaction
             .add_built_rule(
@@ -512,12 +510,12 @@ device_test!(multiple_nat_rules_use_independent_pool_tickets, |pf| {
                     .interface(c"lo0")
                     .unwrap()
                     .translation(address.parse().unwrap(), PoolType::RoundRobin),
-                empty_anchor(),
+                EMPTY_ANCHOR,
             )
             .unwrap();
     }
     transaction.commit().unwrap();
-    let rules = pf.rules(empty_anchor(), sys::PF_RULESET_NAT).unwrap();
+    let rules = pf.rules(EMPTY_ANCHOR, sys::PF_RULESET_NAT).unwrap();
     assert_eq!(rules.len(), 2);
     for (number, expected) in [[192, 0, 2, 1], [192, 0, 2, 2]].into_iter().enumerate() {
         let mut addresses = pf
@@ -525,7 +523,7 @@ device_test!(multiple_nat_rules_use_independent_pool_tickets, |pf| {
                 rules.ticket(),
                 number as u32,
                 sys::PF_NAT as u8,
-                empty_anchor(),
+                EMPTY_ANCHOR,
                 sys::PF_NAT as i32,
             )
             .unwrap();
@@ -550,7 +548,7 @@ device_test!(anchored_nat_builder_commit, |pf| {
                 .interface(c"lo0")
                 .unwrap()
                 .translation("192.0.2.1".parse().unwrap(), PoolType::RoundRobin),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     transaction.commit().unwrap();

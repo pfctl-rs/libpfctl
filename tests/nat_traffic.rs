@@ -1,6 +1,6 @@
 use libpfctl::ffi as sys;
 use libpfctl::{
-    Direction, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind, empty_anchor,
+    Direction, EMPTY_ANCHOR, Pfctl, PoolType, RuleAction, RuleBuilder, RulesetKind,
     new_natlook_key, new_table, new_table_address,
 };
 use std::io::{Read, Write};
@@ -64,19 +64,19 @@ fn run_router_test() {
     }
 
     let pf = Pfctl::open().unwrap();
-    let mut ethernet = pf.begin(RulesetKind::Ethernet, empty_anchor()).unwrap();
+    let mut ethernet = pf.begin(RulesetKind::Ethernet, EMPTY_ANCHOR).unwrap();
     ethernet
         .add_eth_rule(
             &libpfctl::EthRuleBuilder::new(RuleAction::Pass)
                 .unwrap()
                 .build(),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     ethernet.commit().unwrap();
     drop(pf);
     let pf = Pfctl::open().unwrap();
-    let mut table = new_table(c"clients", empty_anchor(), 0).unwrap();
+    let mut table = new_table(c"clients", EMPTY_ANCHOR, 0).unwrap();
     pf.add_table(&mut table, 0).unwrap();
     let mut table_address = new_table_address();
     table_address.pfra_af = libc::AF_INET as u8;
@@ -85,7 +85,7 @@ fn run_router_test() {
     let mut addresses = vec![table_address];
     pf.table_set_addresses(&mut table, &mut addresses, 0)
         .unwrap();
-    let mut filter = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut filter = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     filter
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass)
@@ -95,18 +95,18 @@ fn run_router_test() {
                 .unwrap()
                 .keep_state()
                 .source_tracking(100),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     filter.commit().unwrap();
-    let mut nat = pf.begin(RulesetKind::Nat, empty_anchor()).unwrap();
+    let mut nat = pf.begin(RulesetKind::Nat, EMPTY_ANCHOR).unwrap();
     nat.add_built_rule(
         RuleBuilder::new(RuleAction::Nat)
             .direction(Direction::Out)
             .interface(&std::ffi::CString::new(format!("{epair}b")).unwrap())
             .unwrap()
             .translation(Ipv4Addr::new(198, 51, 100, 1), PoolType::RoundRobin),
-        empty_anchor(),
+        EMPTY_ANCHOR,
     )
     .unwrap();
     nat.commit().unwrap();
@@ -128,17 +128,17 @@ fn run_router_test() {
     let translated = pf.natlook(&key).unwrap();
     assert_eq!(address(&translated.saddr), Ipv4Addr::new(192, 0, 2, 1));
 
-    let mut rules = pf.eth_rules(empty_anchor()).unwrap();
+    let mut rules = pf.eth_rules(EMPTY_ANCHOR).unwrap();
     let call = rules.next().unwrap().unwrap();
     assert!(call.evaluations() > 0);
     assert!(call.packets().iter().sum::<u64>() > 0);
-    let info = pf.eth_rules_info(empty_anchor()).unwrap();
+    let info = pf.eth_rules_info(EMPTY_ANCHOR).unwrap();
     assert!(interface(&[&format!("{epair}b"), "down"]).success());
-    let cleared = pf.eth_rule(0, info.ticket, empty_anchor(), true).unwrap();
+    let cleared = pf.eth_rule(0, info.ticket, EMPTY_ANCHOR, true).unwrap();
     assert!(cleared.evaluations() > 0);
     assert!(cleared.packets().iter().sum::<u64>() > 0);
     assert!(cleared.bytes().iter().sum::<u64>() > 0);
-    let after = pf.eth_rule(0, info.ticket, empty_anchor(), false).unwrap();
+    let after = pf.eth_rule(0, info.ticket, EMPTY_ANCHOR, false).unwrap();
     assert_eq!(after.evaluations(), 0);
     assert_eq!(after.packets(), [0, 0]);
     assert_eq!(after.bytes(), [0, 0]);
@@ -237,7 +237,7 @@ fn rdr_traffic_and_lookup() {
 
     let pf = Pfctl::open().unwrap();
     let interface_name = std::ffi::CString::new(format!("{epair}b")).unwrap();
-    let mut rdr = pf.begin(RulesetKind::Rdr, empty_anchor()).unwrap();
+    let mut rdr = pf.begin(RulesetKind::Rdr, EMPTY_ANCHOR).unwrap();
     rdr.add_built_rule(
         RuleBuilder::new(RuleAction::Rdr)
             .direction(Direction::In)
@@ -246,18 +246,18 @@ fn rdr_traffic_and_lookup() {
             .destination_ipv4(Ipv4Addr::new(198, 51, 100, 2))
             .destination_port(port)
             .translation(Ipv4Addr::new(192, 0, 2, 1), PoolType::RoundRobin),
-        empty_anchor(),
+        EMPTY_ANCHOR,
     )
     .unwrap();
     rdr.commit().unwrap();
-    let mut filter = pf.begin(RulesetKind::Filter, empty_anchor()).unwrap();
+    let mut filter = pf.begin(RulesetKind::Filter, EMPTY_ANCHOR).unwrap();
     filter
         .add_built_rule(
             RuleBuilder::new(RuleAction::Pass)
                 .interface(&interface_name)
                 .unwrap()
                 .keep_state(),
-            empty_anchor(),
+            EMPTY_ANCHOR,
         )
         .unwrap();
     filter.commit().unwrap();
